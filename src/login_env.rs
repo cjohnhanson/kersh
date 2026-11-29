@@ -1,7 +1,7 @@
 //! The login environment: the variables a fresh login shell sets.
 //!
-//! The host captures it once, by running the user's login shell on
-//! kersh's own `env-dump` command, and starts the session server and
+//! The host captures it once, by running the user's shell as an
+//! interactive login shell on kersh's own `env-dump` command, and starts the session server and
 //! every harness with it as an argument array. Nothing from the process
 //! that started kersh reaches a session: an agent's
 //! `CLAUDE_CODE_CHILD_SESSION`, for one, turns Claude Code's transcripts
@@ -13,7 +13,7 @@
 //! reaches the shell as an argument (`exec "$@"`), never spliced into
 //! shell text.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The marker before the variables, so profile output on stdout is
@@ -99,10 +99,32 @@ pub fn parse(bytes: &[u8]) -> Option<Vec<(String, String)>> {
 
 /// Run the login shell on `entry env-dump` and return what it set.
 pub fn capture(entry: &[String]) -> Result<Vec<(String, String)>, String> {
-    let shell = login_shell();
+    capture_with(&login_shell(), entry)
+}
+
+/// [`capture`] with the shell named.
+///
+/// The shell runs as an interactive login shell (`-l -i -c`), as VS Code
+/// resolves the shell environment: zsh reads `.zshrc` and `/etc/zshrc`
+/// only when interactive, and the Nix installer on macOS adds its profile
+/// to `/etc/zshrc`, so a plain login shell has no Nix tools on `PATH`. A
+/// shell whose interactive start prints no environment (an rc file that
+/// hands over to a program that needs a terminal) is asked again as a
+/// plain login shell.
+pub fn capture_with(shell: &Path, entry: &[String]) -> Result<Vec<(String, String)>, String> {
+    run_shell(shell, &["-l", "-i"], entry).or_else(|_| run_shell(shell, &["-l"], entry))
+}
+
+/// Run `shell flags -c 'exec "$@"' kersh-login entry env-dump`.
+fn run_shell(
+    shell: &Path,
+    flags: &[&str],
+    entry: &[String],
+) -> Result<Vec<(String, String)>, String> {
+    let shell = shell.to_path_buf();
     let mut command = std::process::Command::new(&shell);
     command
-        .arg("-l")
+        .args(flags)
         .arg("-c")
         .arg("exec \"$@\"")
         .arg("kersh-login")
@@ -160,7 +182,7 @@ pub fn capture(entry: &[String]) -> Result<Vec<(String, String)>, String> {
     let bytes = reader.join().unwrap_or_default();
     parse(&bytes).ok_or_else(|| {
         format!(
-            "the login shell {} printed no environment; check that it runs `-l -c`",
+            "the login shell {} printed no environment; check that it runs `-l -i -c` or `-l -c`",
             shell.display()
         )
     })
