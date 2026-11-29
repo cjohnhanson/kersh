@@ -3,6 +3,8 @@
 //! interactive one, as zsh reads `/etc/zprofile` and `/etc/zshrc`; the Nix
 //! installer on macOS puts its profile in `/etc/zshrc`.
 
+#![allow(clippy::unwrap_used)]
+
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
