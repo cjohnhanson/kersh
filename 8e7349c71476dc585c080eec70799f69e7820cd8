@@ -1,0 +1,3 @@
+signoff[review-code] PASS 8e7349c71476dc585c080eec70799f69e7820cd8 run_shell reuses wrapper::setsid_exec with the headless wrapper's argv shape; exec keeps the pid so the 30 s kill reaches the shell; pty runs of zsh and bash through setsid-exec, 8 of 8, exit 0 with Nix on PATH
+signoff[review-tests] PASS 8e7349c71476dc585c080eec70799f69e7820cd8 the_interactive_shell_runs_in_a_session_of_its_own failed before the session change and passes after; -i, -l and the fallback map to the other two tests
+signoff[review-docs] PASS 8e7349c71476dc585c080eec70799f69e7820cd8 docs/kersh.md matches the session-of-its-own, logged-error and -l fallback behavior
