@@ -58,7 +58,7 @@ kersh wraps context in a per-run marker to deny it instruction authority. Before
 
 The host is each user's sole writer of session records, serializing changes and exit recording under its lock. A session runs a harness in a terminal pane. The session server manages panes in a separate rmux process, keeping agents running across host restarts.
 
-`kersh host` runs in the foreground and starts a missing session server. At startup the host captures the variables of a fresh interactive login shell (`$SHELL -l -i`, so zsh reads `.zshrc` and `/etc/zshrc`; a plain login shell when the interactive start prints nothing) once as the login environment, which sessions inherit instead of the invoking process's variables. `kersh ps`, `events` and `screen` read files and the session server without the host.
+`kersh host` runs in the foreground and starts a missing session server. At startup the host captures the variables of a fresh interactive login shell once, as the login environment. Sessions inherit it instead of the invoking process's variables. The shell runs as `$SHELL -l -i` in a session of its own, so zsh reads `.zshrc` and `/etc/zshrc`. When that start fails, the host logs the error and captures a plain login shell (`$SHELL -l`). `kersh ps`, `events` and `screen` read files and the session server without the host.
 
 ### Harness and mode selection
 

@@ -64,3 +64,21 @@ fn an_interactive_start_that_fails_falls_back_to_the_login_shell() {
     assert!(path.contains("/login-dir"), "{path}");
     assert!(!path.contains("/rc-dir"), "{path}");
 }
+
+/// An interactive shell with job control stops itself (SIGTTIN) when it
+/// shares a terminal with a background process group, as a host started
+/// in the background of a terminal does. The capture starts the shell in
+/// a session of its own: it leads its own process group and has no
+/// controlling terminal.
+#[test]
+fn the_interactive_shell_runs_in_a_session_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let shell = fake_shell(
+        dir.path(),
+        "[ \"$(ps -o pgid= -p $$ | tr -d ' ')\" = \"$$\" ] || exit 1; \
+         case \"$(ps -o tty= -p $$ | tr -d ' ')\" in '?'|'??') ;; *) exit 1;; esac;",
+    );
+    let vars = kersh::login_env::capture_with(&shell, &entry()).unwrap();
+    let path = path_of(&vars);
+    assert!(path.contains("/rc-dir"), "{path}");
+}
