@@ -171,6 +171,8 @@ For hook agents, gaff clears the environment, strips `PATH` and runs `kersh run 
 
 ## Documentation
 
+Follow the [Quickstart](docs/quickstart.md) to install kersh, create a starter agent, and render a prompt.
+
 Print the full command and configuration manual:
 
 ```sh
