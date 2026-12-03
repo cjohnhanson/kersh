@@ -506,6 +506,20 @@ impl Client {
         Ok(crate::harness::list(&env))
     }
 
+    /// Each signed-in harness account's plan usage, read through the
+    /// harness's own `/usage` report: the host's answer when one runs,
+    /// else this process captures the login environment itself. `kersh
+    /// usage`.
+    pub fn usage(&self) -> Result<crate::usage::Usage, SessionError> {
+        if self.connect_host(false).is_ok() {
+            return from_value(self.call(Method::GET, "/v1/usage")?);
+        }
+        let env =
+            crate::login_env::capture(&crate::service::entry()).map_err(SessionError::failed)?;
+        crate::paths::private_dir(&self.paths.state).map_err(failed)?;
+        Ok(crate::usage::read(&env, &self.paths.state))
+    }
+
     /// Write an agent file into the user-level store and return its path.
     /// An existing, different file is kept unless `force`. `kersh agent
     /// add`.

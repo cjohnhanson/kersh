@@ -250,6 +250,22 @@ $ kersh doctor --json
 {"area":"harness","check":"rig","state":"ok","required":false,"detail":"built in"}
 ```
 
+### Plan usage
+
+`usage` shows the plan usage of the Claude Code sign-in: each limit window's percent and reset time.
+
+```sh
+kersh usage
+kersh usage --json
+```
+
+kersh runs Claude Code's own `/usage` report with the login environment and reads its structured copy, `usage_report`, so kersh reads no token. `claude auth status` gives the account's email and plan. Claude Code gives the report only for a claude.ai sign-in; any other sign-in returns the account with an `error`. The read runs no model turn, keeps no transcript, and starts no MCP servers or hooks. It can take a few minutes, because Claude Code reads the local sessions for the report.
+
+```sh
+$ kersh usage --json
+{"as_of":"2026-11-24T15:00:00.000Z","accounts":[{"harness":"claude-code","email":"ana@acme.example","plan":"max","windows":[{"kind":"session","label":"session","percent":12.0,"resets_at":"2026-11-24T19:00:00+00:00","severity":"normal"}],"error":null}]}
+```
+
 ## Front ends
 
 MCP and REST share operations and command `--json` result shapes with the terminal UI. Nothing listens on TCP.
@@ -264,13 +280,13 @@ kersh serve
 
 Your MCP application owns stdin and stdout while tools return JSON lines. Because `attach` requires a terminal, it has no tool.
 
-Session tools are `kersh_ps`, `kersh_start`, `kersh_stop`, `kersh_resume`, `kersh_restart`, `kersh_send`, `kersh_events` and `kersh_screen`. For agents use `kersh_agent_list` and `kersh_agent_show`; for runtimes use `kersh_runtime_list` and `kersh_runtime_show`. Harness inspection and hook registration use `kersh_harness_list` and `kersh_setup`.
+Session tools are `kersh_ps`, `kersh_start`, `kersh_stop`, `kersh_resume`, `kersh_restart`, `kersh_send`, `kersh_events` and `kersh_screen`. For agents use `kersh_agent_list` and `kersh_agent_show`; for runtimes use `kersh_runtime_list` and `kersh_runtime_show`. Harness inspection and hook registration use `kersh_harness_list` and `kersh_setup`. Plan usage uses `kersh_usage`.
 
 ### REST
 
 The state directory's `host.sock` serves `HTTP/1.1` with JSON bodies matching command `--json` output, arrays for lists and `code` in errors, as `/openapi.json` describes. With access restricted to your processes by the `0700` directory, there is no application authentication.
 
-Paths include `/v1/sessions` and `/v1/sessions/{id}` with `/stop`, `/resume`, `/restart`, `/send`, `/events` and `/screen` suffixes, plus `/v1/changes`, `/v1/harnesses`, `/v1/runtimes` and `/v1/version`.
+Paths include `/v1/sessions` and `/v1/sessions/{id}` with `/stop`, `/resume`, `/restart`, `/send`, `/events` and `/screen` suffixes, plus `/v1/changes`, `/v1/harnesses`, `/v1/usage`, `/v1/runtimes` and `/v1/version`.
 
 Requests and responses carry `kersh-schema` and `kersh-version` with both sides refusing schema mismatches and naming both versions. Without these headers requests use this build's schema. You can access the socket from a shell through `curl --unix-socket`.
 

@@ -340,6 +340,7 @@ fn the_openapi_document_is_served_and_valid() {
         "/v1/sessions/{id}/screen",
         "/v1/changes",
         "/v1/harnesses",
+        "/v1/usage",
         "/v1/runtimes",
         "/v1/runtimes/{name}",
     ] {

@@ -221,6 +221,16 @@ enum Command {
         #[command(subcommand)]
         command: HarnessCommand,
     },
+    /// Plan usage of each signed-in harness account.
+    ///
+    /// Reads Claude Code's own `/usage` report, with the login
+    /// environment: each limit window's percent and reset time. Claude
+    /// Code gives the report only for a claude.ai sign-in. kersh reads no
+    /// token itself.
+    Usage {
+        #[command(flatten)]
+        json: JsonArg,
+    },
     /// Write agent files into the user-level store.
     Agent {
         #[command(subcommand)]
@@ -633,6 +643,7 @@ fn command_into(command: Command) -> Option<crate::cli_sessions::SessionCmd> {
         Command::Harness {
             command: HarnessCommand::List { json },
         } => S::HarnessList { json: json.json },
+        Command::Usage { json } => S::Usage { json: json.json },
         Command::Agent {
             command: AgentCommand::Add { file, force },
         } => S::AgentAdd { file, force },

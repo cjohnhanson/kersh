@@ -36,6 +36,7 @@ const TOOLS: &[&str] = &[
     "kersh_runtime_list",
     "kersh_runtime_show",
     "kersh_harness_list",
+    "kersh_usage",
     "kersh_setup",
 ];
 

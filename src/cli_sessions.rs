@@ -90,6 +90,9 @@ pub enum SessionCmd {
     HarnessList {
         json: bool,
     },
+    Usage {
+        json: bool,
+    },
     AgentAdd {
         file: PathBuf,
         force: bool,
@@ -364,6 +367,31 @@ pub fn dispatch(command: SessionCmd) -> ExitCode {
                             (_, _, Some(error)) => println!("{}  missing: {error}", build.harness),
                             _ => println!("{}  missing", build.harness),
                         }
+                    }
+                }
+                ExitCode::SUCCESS
+            }
+            Err(error) => report(&error),
+        },
+        SessionCmd::Usage { json } => match client().usage() {
+            Ok(usage) if json => {
+                json_line(&usage);
+                ExitCode::SUCCESS
+            }
+            Ok(usage) => {
+                for account in &usage.accounts {
+                    let who = account.email.as_deref().unwrap_or("");
+                    println!("{}  {who}", account.harness);
+                    if let Some(error) = &account.error {
+                        println!("  {error}");
+                    }
+                    for window in &account.windows {
+                        let resets = window
+                            .resets_at
+                            .as_deref()
+                            .map(|at| format!(", resets {at}"))
+                            .unwrap_or_default();
+                        println!("  {}  {}%{resets}", window.label, window.percent.round());
                     }
                 }
                 ExitCode::SUCCESS

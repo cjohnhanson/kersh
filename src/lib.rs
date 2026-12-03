@@ -47,6 +47,7 @@ pub mod store;
 pub mod tools;
 #[cfg(feature = "tui")]
 pub mod tui;
+pub mod usage;
 pub mod util;
 pub mod wrapper;
 
