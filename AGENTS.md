@@ -60,6 +60,7 @@ Leave `.agents/skills` as almanac vendors it; `almanac sync --check` reports dri
 | `src/harness.rs`, `src/runtime.rs`, `src/login_env.rs`, `src/guard.rs`, `src/discover.rs` | launch argv and the flag allow-list per harness, runtimes and settings order, the login environment, profile checks, and the process table: Codex conversation discovery and the check that no other harness process runs a conversation |
 | `src/client/session_calls.rs`, `src/cli_sessions.rs` | the session calls on `Client` and their commands |
 | `src/setup.rs`, `src/memories.rs` | `kersh setup` and `kersh memories` |
+| `src/usage.rs`, `tests/usage.rs` | `kersh usage`: Claude Code's own `/usage` report, read with the login environment |
 | `tests/sessions.rs`, `tests/fixtures/` | sessions end to end: a real session server on a temp socket, fake `claude` and `codex` scripts, canned streams |
 | `tests/restore.rs`, `tests/support/` | restore end to end: `kill -9` of the server, one vanished session, `restart --mux`, on the same kind of harness |
 | `tests/rig.rs` | rig end to end through the fake model: `--output jsonl`, the refusal of another harness, rig sessions, their limits and restore |

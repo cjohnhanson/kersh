@@ -290,6 +290,12 @@ fn tools() -> Vec<Tool> {
             object(&[]),
         ),
         tool(
+            "kersh_usage",
+            "Plan usage of each signed-in harness account, from the harness's own `/usage` \
+             report, as `kersh usage --json`.",
+            object(&[]),
+        ),
+        tool(
             "kersh_setup",
             "Run gaff's registration for a harness and check each piece of its wiring, as \
              `kersh setup --json`. Reports an error when a piece is missing.",
@@ -370,6 +376,10 @@ impl KershServer {
             "kersh_harness_list" => {
                 let NoArgs {} = args(arguments)?;
                 lines(&client.harness_list().map_err(fail)?)
+            }
+            "kersh_usage" => {
+                let NoArgs {} = args(arguments)?;
+                line(&client.usage().map_err(fail)?)
             }
             "kersh_setup" => {
                 let SetupArgs { harness } = args(arguments)?;

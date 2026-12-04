@@ -16,7 +16,7 @@ use std::process::Command;
 #[rustfmt::skip]
 const COMMANDS: &[&str] = &[
     "init", "list", "show", "check", "render", "run", "docs", "prime", "ps", "start", "attach",
-    "stop", "resume", "restart", "send", "events", "screen", "rm", "harness", "agent", "runtime",
+    "stop", "resume", "restart", "send", "events", "screen", "rm", "harness", "usage", "agent", "runtime",
     "setup", "doctor", "service", "memories", "serve",
     #[cfg(feature = "tui")]
     "tui",

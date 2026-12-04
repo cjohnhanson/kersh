@@ -22,6 +22,7 @@ Commands:
   screen    Print a session's screen as plain text
   rm        Delete an ended session's record, events, and temp dir
   harness   The harness builds kersh would run
+  usage     Plan usage of each signed-in harness account
   agent     Write agent files into the user-level store
   runtime   Write, list, and show runtimes in runtimes.yml
   setup     Run gaff's registration for a harness and check its wiring. Exits 1 when a piece is missing

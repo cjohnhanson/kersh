@@ -29,6 +29,7 @@ use crate::events::Event;
 use crate::proto::{self, Launch, ResumeBody, SendBody, VersionInfo};
 use crate::runtime::RuntimeEntry;
 use crate::session::{HarnessBuild, Record, Screen, SessionError, StartRequest, State as Phase};
+use crate::usage::Usage;
 
 /// The `OpenAPI` document of every route.
 #[derive(OpenApi)]
@@ -59,6 +60,7 @@ use crate::session::{HarnessBuild, Record, Screen, SessionError, StartRequest, S
         changes,
         restart_mux,
         harnesses,
+        usage,
         runtimes,
         runtime,
     ),
@@ -218,6 +220,7 @@ pub(super) fn router(host: Shared) -> Router {
         .route("/v1/changes", get(changes))
         .route("/v1/mux/restart", post(restart_mux))
         .route("/v1/harnesses", get(harnesses))
+        .route("/v1/usage", get(usage))
         .route("/v1/runtimes", get(runtimes))
         .route("/v1/runtimes/{name}", get(runtime))
         .fallback(no_route)
@@ -592,6 +595,14 @@ async fn restart_mux(State(host): State<Shared>) -> Answer {
 #[utoipa::path(get, path = "/v1/harnesses", responses((status = 200, body = Vec<HarnessBuild>)))]
 async fn harnesses(State(host): State<Shared>) -> Answer {
     ok(&crate::harness::list(&host.login_env))
+}
+
+/// Each signed-in harness account's plan usage: `kersh usage --json`.
+#[utoipa::path(get, path = "/v1/usage", responses((status = 200, body = Usage)))]
+async fn usage(State(host): State<Shared>) -> Answer {
+    let env = host.login_env.clone();
+    let cwd = host.paths.state.clone();
+    ok(&blocking(move || Ok(crate::usage::read(&env, &cwd))).await?)
 }
 
 /// Every runtime: `kersh runtime list --json`.

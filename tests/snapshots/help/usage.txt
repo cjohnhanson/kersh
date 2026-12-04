@@ -1,0 +1,12 @@
+Plan usage of each signed-in harness account.
+
+Reads Claude Code's own `/usage` report, with the login environment: each limit window's percent and reset time. Claude Code gives the report only for a claude.ai sign-in. kersh reads no token itself.
+
+Usage: kersh usage [OPTIONS]
+
+Options:
+      --json
+          Print JSON, one object per line
+
+  -h, --help
+          Print help (see a summary with '-h')
