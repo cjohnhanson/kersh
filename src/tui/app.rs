@@ -45,7 +45,7 @@ impl Calls for Client {
     }
 
     fn resume(&self, id: &str, prompt: Option<&str>) -> Result<Record, SessionError> {
-        Self::resume(self, id, prompt)
+        Self::resume(self, id, prompt, None)
     }
 
     fn restart(&self, id: &str) -> Result<Record, SessionError> {

@@ -74,7 +74,7 @@ With `--mode` you select `headless` or `interactive`. The default harness is `ri
 
 Settings resolve through kersh defaults, the agent's runtime, its fields, your `--runtime` preset and then individual flags. Although later settings win, a profile can only be replaced by another, never removed.
 
-A group collects sessions for `--max-running`, with `--group` selecting the group whose limit refuses starts with exit `3`. `--label KEY=VALUE` values are stored and echoed without interpretation. For remaining options see `kersh start --help`.
+A group collects sessions for `--max-running`, with `--group` selecting the group whose limit refuses starts with exit `3`. kersh keeps the last limit given for a group. Resumes and restarts of sessions that are not running check the same limit. `kersh resume --max-running N` replaces the kept limit before the check. `--label KEY=VALUE` values are stored and echoed without interpretation. For remaining options see `kersh start --help`.
 
 The `KERSH_SESSION` variable contains the session id so an agent can stop itself:
 
