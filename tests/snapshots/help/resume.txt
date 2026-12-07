@@ -7,5 +7,6 @@ Arguments:
 
 Options:
       --prompt-file <PATH|->  The prompt, from this file or standard input for `-`. A headless session needs one
+      --max-running <N>       The group's new limit, stored before the resume is gated on it, as a start's is. Absent: the group's limit stays
       --json                  Print JSON, one object per line
   -h, --help                  Print help

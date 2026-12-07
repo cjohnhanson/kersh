@@ -820,19 +820,27 @@ impl Host {
                 "a headless session continues only with a new prompt: kersh resume {id} --prompt-file -"
             )));
         }
-        self.relaunch(mux, id, None, Relaunch::Restart).await
+        self.relaunch(mux, id, None, None, Relaunch::Restart).await
     }
 
-    async fn resume(&self, id: &str, prompt: Option<String>) -> Result<Record, SessionError> {
+    async fn resume(
+        &self,
+        id: &str,
+        prompt: Option<String>,
+        max_running: Option<u32>,
+    ) -> Result<Record, SessionError> {
         let mux = self.mux().await?;
-        self.resume_on(&mux, id, prompt).await
+        self.resume_on(&mux, id, prompt, max_running).await
     }
 
+    /// Resume a held or ended session. `max_running`, when given, becomes
+    /// the group's limit before the gate, as a start's does.
     async fn resume_on(
         &self,
         mux: &impl Sessions,
         id: &str,
         prompt: Option<String>,
+        max_running: Option<u32>,
     ) -> Result<Record, SessionError> {
         let record = self.load(id)?;
         refuse_rig_resume(&record)?;
@@ -842,7 +850,8 @@ impl Host {
                 "resuming a headless session needs a prompt; give --prompt-file",
             ));
         }
-        self.relaunch(mux, id, prompt, Relaunch::Resume).await
+        self.relaunch(mux, id, prompt, max_running, Relaunch::Resume)
+            .await
     }
 
     async fn relaunch(
@@ -850,6 +859,7 @@ impl Host {
         mux: &impl Sessions,
         id: &str,
         prompt: Option<String>,
+        max_running: Option<u32>,
         kind: Relaunch,
     ) -> Result<Record, SessionError> {
         let _guard = self.writer.lock().await;
@@ -864,7 +874,7 @@ impl Host {
         // A running session already holds its place, so its restart is
         // not gated; any other move into running is.
         if record.state != State::Running {
-            self.gate(record.group.as_deref(), None)?;
+            self.gate(record.group.as_deref(), max_running)?;
         }
         if record.conversation.is_none() {
             record.conversation = self.discover_conversation(&record);
@@ -1315,7 +1325,7 @@ mod tests {
         put(&host, &held);
         let fake = Fake::default();
         let guard = host.writer.lock().await;
-        let (result, ()) = tokio::join!(host.resume_on(&fake, "a", None), async {
+        let (result, ()) = tokio::join!(host.resume_on(&fake, "a", None, None), async {
             tokio::time::sleep(Duration::from_millis(50)).await;
             let mut running = held.clone();
             running.state = State::Running;
@@ -1359,7 +1369,7 @@ mod tests {
         put(&host, &record("a", State::Held, None, &shared));
         put(&host, &record("b", State::Running, None, &shared));
         let fake = Fake::default();
-        let error = host.resume_on(&fake, "a", None).await.unwrap_err();
+        let error = host.resume_on(&fake, "a", None, None).await.unwrap_err();
         assert!(error.to_string().contains("already holds"), "{error}");
         assert!(
             fake.killed.lock().unwrap().is_empty(),
@@ -1398,7 +1408,7 @@ mod tests {
         held.boot_id = crate::service::boot_id();
         put(&host, &held);
         let fake = Fake::default();
-        let result = host.resume_on(&fake, "a", None).await;
+        let result = host.resume_on(&fake, "a", None, None).await;
         end_group(child, pgid);
         let error = result.unwrap_err();
         assert!(
@@ -1483,13 +1493,36 @@ mod tests {
         let host = host(tmp.path());
         put(&host, &record("a", State::Held, None, &conversation_id()));
         let fake = Fake::default();
-        let resumed = host.resume_on(&fake, "a", None).await.unwrap();
+        let resumed = host.resume_on(&fake, "a", None, None).await.unwrap();
         assert_eq!((resumed.state, resumed.launches), (State::Running, 2));
         assert_eq!(*fake.killed.lock().unwrap(), ["kersh-a"]);
         assert_eq!(*fake.created.lock().unwrap(), ["kersh-a"]);
-        let error = host.resume_on(&fake, "a", None).await.unwrap_err();
+        let error = host.resume_on(&fake, "a", None, None).await.unwrap_err();
         assert!(error.to_string().contains("is running"), "{error}");
         let restarted = host.restart_on(&fake, "a").await.unwrap();
         assert_eq!(restarted.launches, 3);
+    }
+
+    /// A resume that gives a limit stores it for the group before the gate,
+    /// as a start does, so it replaces a limit an earlier start stored.
+    #[tokio::test]
+    async fn a_resume_that_gives_a_limit_replaces_the_stored_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host(tmp.path());
+        host.gate(Some("g"), Some(1)).unwrap();
+        put(
+            &host,
+            &record("a", State::Held, Some("g"), &conversation_id()),
+        );
+        put(
+            &host,
+            &record("b", State::Running, Some("g"), &conversation_id()),
+        );
+        let fake = Fake::default();
+        let error = host.resume_on(&fake, "a", None, None).await.unwrap_err();
+        assert!(matches!(error, SessionError::AtLimit { .. }), "{error:?}");
+        let resumed = host.resume_on(&fake, "a", None, Some(5)).await.unwrap();
+        assert_eq!(resumed.state, State::Running);
+        assert_eq!(host.groups().unwrap().get("g"), Some(&5));
     }
 }

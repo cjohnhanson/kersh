@@ -429,8 +429,11 @@ async fn stop(State(host): State<Shared>, Path(id): Path<String>) -> Answer {
     )
 )]
 async fn resume(State(host): State<Shared>, Path(id): Path<String>, bytes: Bytes) -> Answer {
-    let ResumeBody { prompt } = body(&bytes)?;
-    ok(&write(async move { host.resume(&id, prompt).await }).await?)
+    let ResumeBody {
+        prompt,
+        max_running,
+    } = body(&bytes)?;
+    ok(&write(async move { host.resume(&id, prompt, max_running).await }).await?)
 }
 
 /// Restart an interactive session on its conversation: `kersh restart

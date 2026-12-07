@@ -71,6 +71,7 @@ struct IdArgs {
 struct ResumeArgs {
     id: String,
     prompt: Option<String>,
+    max_running: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -234,7 +235,16 @@ fn tools() -> Vec<Tool> {
             "kersh_resume",
             "Continue a held or ended session's conversation in a new pane, as `kersh \
              resume --json`. A headless session needs `prompt`.",
-            object(&[id(), ("prompt", text("The prompt."), false)]),
+            object(&[
+                id(),
+                ("prompt", text("The prompt."), false),
+                (
+                    "max_running",
+                    json!({"type": "integer", "minimum": 0,
+                           "description": "The group's new limit, stored before the resume is gated on it, as a start's is."}),
+                    false,
+                ),
+            ]),
         ),
         tool(
             "kersh_restart",
@@ -329,8 +339,16 @@ impl KershServer {
                 line(&client.stop(&id).map_err(fail)?)
             }
             "kersh_resume" => {
-                let ResumeArgs { id, prompt } = args(arguments)?;
-                line(&client.resume(&id, prompt.as_deref()).map_err(fail)?)
+                let ResumeArgs {
+                    id,
+                    prompt,
+                    max_running,
+                } = args(arguments)?;
+                line(
+                    &client
+                        .resume(&id, prompt.as_deref(), max_running)
+                        .map_err(fail)?,
+                )
             }
             "kersh_restart" => {
                 let IdArgs { id } = args(arguments)?;

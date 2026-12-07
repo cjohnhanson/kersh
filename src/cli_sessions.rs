@@ -59,6 +59,7 @@ pub enum SessionCmd {
     Resume {
         id: String,
         prompt_file: Option<PathBuf>,
+        max_running: Option<u32>,
         json: bool,
     },
     Restart {
@@ -290,13 +291,14 @@ pub fn dispatch(command: SessionCmd) -> ExitCode {
         SessionCmd::Resume {
             id,
             prompt_file,
+            max_running,
             json,
         } => {
             let prompt = match prompt_file.as_deref().map(read_prompt).transpose() {
                 Ok(prompt) => prompt,
                 Err(error) => return report(&error),
             };
-            match client().resume(&id, prompt.as_deref()) {
+            match client().resume(&id, prompt.as_deref(), max_running) {
                 Ok(record) => {
                     print_record(&record, json);
                     ExitCode::SUCCESS

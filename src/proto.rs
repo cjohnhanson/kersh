@@ -73,6 +73,10 @@ pub struct ResumeBody {
     /// The prompt. A headless session needs one.
     #[serde(default)]
     pub prompt: Option<String>,
+    /// The group's new limit, stored before the gate as a start's is.
+    /// Absent: the limit the group has stays.
+    #[serde(default)]
+    pub max_running: Option<u32>,
 }
 
 /// The body of a send.

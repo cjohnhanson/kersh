@@ -161,6 +161,10 @@ enum Command {
         /// headless session needs one.
         #[arg(long, value_name = "PATH|-")]
         prompt_file: Option<PathBuf>,
+        /// The group's new limit, stored before the resume is gated on
+        /// it, as a start's is. Absent: the group's limit stays.
+        #[arg(long, value_name = "N")]
+        max_running: Option<u32>,
         #[command(flatten)]
         json: JsonArg,
     },
@@ -596,10 +600,12 @@ fn command_into(command: Command) -> Option<crate::cli_sessions::SessionCmd> {
         Command::Resume {
             id,
             prompt_file,
+            max_running,
             json,
         } => S::Resume {
             id,
             prompt_file,
+            max_running,
             json: json.json,
         },
         Command::Restart { id, mux, json } => match (id, mux) {

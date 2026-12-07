@@ -1090,6 +1090,14 @@ fn the_group_limit_counts_only_running_sessions_of_its_own_group() {
     assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
     assert!(stderr(&output).contains("1 of 1"), "{}", stderr(&output));
 
+    // A resume is gated on the stored limit, unless it gives a new one.
+    let output = env.kersh(&["resume", &held]);
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
+    let output = env.kersh(&["resume", &held, "--max-running", "2"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    env.wait_state(&held, "running");
+    assert_eq!(group("g", "wait", &[]).status.code(), Some(3));
+
     let output = group("a/b", "wait", &[]);
     assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
     assert!(

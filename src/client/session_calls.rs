@@ -407,11 +407,19 @@ impl Client {
     }
 
     /// Continue a held or ended session's conversation in a new pane;
-    /// a headless session needs a prompt. `kersh resume`.
-    pub fn resume(&self, id: &str, prompt: Option<&str>) -> Result<Record, SessionError> {
+    /// a headless session needs a prompt. `max_running`, when given,
+    /// becomes the group's limit before the gate, as a start's does.
+    /// `kersh resume`.
+    pub fn resume(
+        &self,
+        id: &str,
+        prompt: Option<&str>,
+        max_running: Option<u32>,
+    ) -> Result<Record, SessionError> {
         let path = format!("/v1/sessions/{}/resume", segment(id)?);
         let body = ResumeBody {
             prompt: prompt.map(str::to_owned),
+            max_running,
         };
         from_value(self.call_with(Method::POST, &path, &body)?)
     }
