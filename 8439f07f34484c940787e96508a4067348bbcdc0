@@ -1,0 +1,4 @@
+signoff[review-code] PASS 8439f07 read resume_on's new group check beside the start's check at host.rs:519; one way of refusing a limit without a group now holds for both calls; restart still passes None; minor: the refusal names no fix
+signoff[review-tests] PASS 8439f07 weakened the group check at host.rs:853 and a_resume_that_gives_a_limit_to_a_session_with_no_group_is_refused went red; host:: (13), help, mcp, rest and sessions the_group_limit pass; the MCP max_running path stays untested, declined with a recorded reason
+signoff[review-docs] PASS 8439f07 swept README.md:120, docs/kersh.md:77, the clap help against its snapshot, the MCP description and the new error text; README and docs now both mention restarts
+signoff[review-usability] PASS 8439f07 ran kersh resume --help from the built head; --max-running on a session with no group is refused with exit 2 and a message, where it was silently dropped before
