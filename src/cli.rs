@@ -161,8 +161,9 @@ enum Command {
         /// headless session needs one.
         #[arg(long, value_name = "PATH|-")]
         prompt_file: Option<PathBuf>,
-        /// The group's new limit, stored before the resume is gated on
-        /// it, as a start's is. Absent: the group's limit stays.
+        /// The group's new limit, stored before the resume is checked
+        /// against it, as `kersh start` does. Absent: the group's limit
+        /// stays.
         #[arg(long, value_name = "N")]
         max_running: Option<u32>,
         #[command(flatten)]

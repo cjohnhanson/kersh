@@ -850,6 +850,11 @@ impl Host {
                 "resuming a headless session needs a prompt; give --prompt-file",
             ));
         }
+        if max_running.is_some() && record.group.is_none() {
+            return Err(SessionError::usage(format!(
+                "--max-running needs a group; session {id} has no group"
+            )));
+        }
         self.relaunch(mux, id, prompt, max_running, Relaunch::Resume)
             .await
     }
@@ -1524,5 +1529,18 @@ mod tests {
         let resumed = host.resume_on(&fake, "a", None, Some(5)).await.unwrap();
         assert_eq!(resumed.state, State::Running);
         assert_eq!(host.groups().unwrap().get("g"), Some(&5));
+    }
+
+    /// A limit needs a group, on a resume as on a start.
+    #[tokio::test]
+    async fn a_resume_that_gives_a_limit_to_a_session_with_no_group_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host(tmp.path());
+        put(&host, &record("a", State::Held, None, &conversation_id()));
+        let fake = Fake::default();
+        let error = host.resume_on(&fake, "a", None, Some(5)).await.unwrap_err();
+        assert!(matches!(error, SessionError::Usage { .. }), "{error:?}");
+        assert!(error.to_string().contains("no group"), "{error}");
+        assert!(fake.created.lock().unwrap().is_empty());
     }
 }

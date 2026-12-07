@@ -241,7 +241,7 @@ fn tools() -> Vec<Tool> {
                 (
                     "max_running",
                     json!({"type": "integer", "minimum": 0,
-                           "description": "The group's new limit, stored before the resume is gated on it, as a start's is."}),
+                           "description": "The group's new limit, stored before the resume is checked against it, as `kersh_start` does."}),
                     false,
                 ),
             ]),
