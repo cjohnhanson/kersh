@@ -231,29 +231,147 @@ pub fn carried(env: &[(String, String)], home: &Path) -> Vec<SetupItem> {
         ),
     ));
 
-    let handlers = config_path.with_file_name("handlers.yml");
-    let tundish =
-        std::fs::read_to_string(&handlers).is_ok_and(|text| text.contains("tundish pull"));
+    // gaff reads handlers only from $HOME/.config/gaff, whatever
+    // XDG_CONFIG_HOME says.
+    let handlers = home.join(".config").join("gaff").join("handlers.yml");
+    let tundish = std::fs::read_to_string(&handlers)
+        .is_ok_and(|text| declares_tundish_pull(&text, &gaff_handler_check(env, home)));
     items.push(item(
         "tundish handler",
         tundish,
-        format!(
-            "{} in {}",
-            if tundish {
-                "a `tundish pull` handler is declared"
-            } else {
-                "no `tundish pull` handler"
-            },
-            handlers.display()
-        ),
+        if tundish {
+            format!(
+                "`tundish pull` handler from {} enabled for every agent session",
+                handlers.display()
+            )
+        } else {
+            format!(
+                "no `tundish pull` handler from {} enabled for every agent session; run `gaff check --handlers`",
+                handlers.display()
+            )
+        },
     ));
     items
+}
+
+/// What `gaff check --handlers` prints under `env`: one `ok   <name> ->
+/// <argv>` line for each top-level handler gaff would run, a `FAIL` line
+/// for each it refuses, and no `ok` line when it refuses the whole file.
+/// Empty when gaff is not on the `PATH` in `env` or cannot run.
+fn gaff_handler_check(env: &[(String, String)], home: &Path) -> String {
+    let path_var = env
+        .iter()
+        .find(|(key, _)| key == "PATH")
+        .map(|(_, value)| value.as_str())
+        .unwrap_or_default();
+    let Some(gaff) = crate::harness::find_on_path("gaff", path_var) else {
+        return String::new();
+    };
+    std::process::Command::new(gaff)
+        .args(["check", "--handlers"])
+        .env_clear()
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .current_dir(home)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// Whether a `tundish pull` handler reaches every working agent: gaff's
+/// own check passes a handler that runs `tundish pull`, and the handlers
+/// file declares it at the top level with no `when` scope. gaff decides
+/// whether a handler runs; the file only says where it runs.
+fn declares_tundish_pull(handlers_yaml: &str, gaff_check: &str) -> bool {
+    let file = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(handlers_yaml).ok();
+    let unscoped: Vec<&str> = file
+        .as_ref()
+        .and_then(|file| file.get("handlers"))
+        .and_then(serde_yaml_ng::Value::as_sequence)
+        .map(|handlers| {
+            handlers
+                .iter()
+                .filter(|handler| {
+                    handler.get("when").is_none_or(|when| {
+                        when.is_null()
+                            || when
+                                .as_mapping()
+                                .is_some_and(serde_yaml_ng::Mapping::is_empty)
+                    })
+                })
+                .filter_map(|handler| handler.get("name").and_then(serde_yaml_ng::Value::as_str))
+                .collect()
+        })
+        .unwrap_or_default();
+    gaff_check
+        .lines()
+        .filter_map(|line| line.strip_prefix("ok "))
+        .filter_map(|rest| rest.trim_start().split_once(" -> "))
+        .any(|(name, argv)| {
+            let mut words = argv.split_whitespace();
+            let program = words
+                .next()
+                .and_then(|p| Path::new(p).file_name())
+                .and_then(|n| n.to_str());
+            program == Some("tundish") && words.next() == Some("pull") && unscoped.contains(&name)
+        })
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// A top-level handler named `tundish`, in the list form gaff reads.
+    const HANDLERS: &str = "handlers:\n  - name: tundish\n    events: [tool_batch, stop]\n    command:\n      - /h/bin/tundish\n      - pull\n      - --due\n    every:\n      tool_calls: 1\n";
+
+    /// `gaff check --handlers` (gaff 0.1.4) passing that handler.
+    const GAFF_OK: &str = "ok   4 guard(s)\nok   tundish -> /h/bin/tundish pull --due\nnote: this directory is not trusted, so no handler runs here. Run `gaff trust`.\n";
+
+    #[test]
+    fn a_handler_gaff_passes_counts() {
+        assert!(declares_tundish_pull(HANDLERS, GAFF_OK));
+    }
+
+    #[test]
+    fn a_handler_or_file_gaff_refuses_does_not_count() {
+        let refused = "ok   4 guard(s)\nFAIL handler `tundish`: the command must be an absolute path, not `tundish`.\n";
+        assert!(!declares_tundish_pull(HANDLERS, refused));
+        // A refused file prints to stderr only, and an absent gaff prints
+        // nothing: no ok line either way.
+        assert!(!declares_tundish_pull(HANDLERS, ""));
+    }
+
+    #[test]
+    fn another_program_or_subcommand_does_not_count() {
+        assert!(!declares_tundish_pull(
+            HANDLERS,
+            "ok   tundish -> /usr/bin/other pull --due\n"
+        ));
+        assert!(!declares_tundish_pull(
+            HANDLERS,
+            "ok   tundish -> /h/bin/tundish push\n"
+        ));
+    }
+
+    #[test]
+    fn a_name_the_file_does_not_declare_at_the_top_level_does_not_count() {
+        let profile_only = "handlers: []\nprofiles:\n  p:\n    - name: tundish\n      command: [/h/bin/tundish, pull]\n";
+        assert!(!declares_tundish_pull(profile_only, GAFF_OK));
+        assert!(!declares_tundish_pull("handlers: [unclosed", GAFF_OK));
+    }
+
+    #[test]
+    fn a_when_scope_keeps_a_handler_from_every_agent_and_an_empty_one_does_not() {
+        let scoped = format!("{HANDLERS}    when:\n      cwd_prefix: /repo\n");
+        assert!(!declares_tundish_pull(&scoped, GAFF_OK));
+        let empty = format!("{HANDLERS}    when: {{}}\n");
+        assert!(declares_tundish_pull(&empty, GAFF_OK));
+        // `when:` with no value is null, which gaff reads as no scope.
+        let null = format!("{HANDLERS}    when:\n");
+        assert!(declares_tundish_pull(&null, GAFF_OK));
+    }
 
     #[test]
     fn names_are_read_from_a_list_of_maps() {

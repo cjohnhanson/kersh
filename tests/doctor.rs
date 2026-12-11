@@ -296,3 +296,58 @@ fn a_missing_harness_is_not_required() {
         "a guard line for a harness that is not installed"
     );
 }
+
+/// The real gaff on the test runner's `PATH`, which `scripts/test.sh`
+/// requires, put in place of the fake one.
+fn with_real_gaff(env: &Env) {
+    let path = std::env::var("PATH").unwrap_or_default();
+    let gaff = std::env::split_paths(&path)
+        .map(|dir| dir.join("gaff"))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| {
+            panic!(
+                "gaff is not on PATH: cargo install --locked --git https://github.com/cjohnhanson/gaff"
+            )
+        });
+    std::fs::remove_file(env.bin().join("gaff")).unwrap();
+    std::os::unix::fs::symlink(gaff, env.bin().join("gaff")).unwrap();
+}
+
+/// Writes `$HOME/.config/gaff/handlers.yml` with `mode`.
+fn handlers(env: &Env, text: &str, mode: u32) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = env.home().join(".config/gaff");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("handlers.yml");
+    std::fs::write(&file, text).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+const TUNDISH_HANDLER: &str = "handlers:\n  - name: tundish\n    events: [tool_batch, stop]\n    command:\n      - /bin/tundish\n      - pull\n      - --due\n    every:\n      tool_calls: 1\n";
+
+#[test]
+fn the_tundish_handler_follows_the_real_gaffs_verdict() {
+    let env = wired();
+    with_real_gaff(&env);
+
+    handlers(&env, TUNDISH_HANDLER, 0o600);
+    let items = lines(&env.kersh(&["doctor", "--json"]));
+    let line = find(&items, "eng.rip", "tundish handler");
+    assert_eq!(line["state"], "ok", "{line}");
+
+    // gaff refuses a file other users can write, and runs none of it.
+    handlers(&env, TUNDISH_HANDLER, 0o664);
+    let items = lines(&env.kersh(&["doctor", "--json"]));
+    assert_eq!(
+        find(&items, "eng.rip", "tundish handler")["state"],
+        "missing"
+    );
+
+    // gaff refuses an unknown field.
+    handlers(&env, &format!("{TUNDISH_HANDLER}    bogus: 1\n"), 0o600);
+    let items = lines(&env.kersh(&["doctor", "--json"]));
+    assert_eq!(
+        find(&items, "eng.rip", "tundish handler")["state"],
+        "missing"
+    );
+}
