@@ -1,0 +1,2 @@
+signoff[review-code] PASS 759112e independent reader read flake.nix whole and bellboard's flake.nix; same allowBuiltinFetchGit pattern, git grep finds no outputHashes or old hash left; verify run 48854665163 green; minor: CI has no nix build, so the flake build rests on the local nix build of 759112e (kersh 0.8.0)
+signoff[review-deps] PASS 759112e independent reader read import-cargo-lock.nix at the locked nixpkgs ec2d622: fetchGit uses the rev from the Cargo.lock fragment bf31a6b, pure-eval safe; rig-claude-code is a public https repo per gh api; no new dependency
