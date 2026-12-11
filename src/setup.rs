@@ -239,15 +239,17 @@ pub fn carried(env: &[(String, String)], home: &Path) -> Vec<SetupItem> {
     items.push(item(
         "tundish handler",
         tundish,
-        format!(
-            "{} in {}",
-            if tundish {
-                "a `tundish pull` handler is declared"
-            } else {
-                "no `tundish pull` handler"
-            },
-            handlers.display()
-        ),
+        if tundish {
+            format!(
+                "`tundish pull` handler from {} enabled for every agent session",
+                handlers.display()
+            )
+        } else {
+            format!(
+                "no `tundish pull` handler from {} enabled for every agent session; run `gaff check --handlers`",
+                handlers.display()
+            )
+        },
     ));
     items
 }
@@ -366,6 +368,9 @@ mod tests {
         assert!(!declares_tundish_pull(&scoped, GAFF_OK));
         let empty = format!("{HANDLERS}    when: {{}}\n");
         assert!(declares_tundish_pull(&empty, GAFF_OK));
+        // `when:` with no value is null, which gaff reads as no scope.
+        let null = format!("{HANDLERS}    when:\n");
+        assert!(declares_tundish_pull(&null, GAFF_OK));
     }
 
     #[test]
