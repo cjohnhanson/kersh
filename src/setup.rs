@@ -231,8 +231,11 @@ pub fn carried(env: &[(String, String)], home: &Path) -> Vec<SetupItem> {
         ),
     ));
 
-    let handlers = config_path.with_file_name("handlers.yml");
-    let tundish = std::fs::read_to_string(&handlers).is_ok_and(|text| declares_tundish_pull(&text));
+    // gaff reads handlers only from $HOME/.config/gaff, whatever
+    // XDG_CONFIG_HOME says.
+    let handlers = home.join(".config").join("gaff").join("handlers.yml");
+    let tundish = std::fs::read_to_string(&handlers)
+        .is_ok_and(|text| declares_tundish_pull(&text, &gaff_handler_check(env, home)));
     items.push(item(
         "tundish handler",
         tundish,
@@ -249,57 +252,68 @@ pub fn carried(env: &[(String, String)], home: &Path) -> Vec<SetupItem> {
     items
 }
 
-/// The events at which gaff flushes a handler's output into the session.
-const FLUSH_EVENTS: [&str; 4] = ["session_start", "prompt", "tool_batch", "stop"];
-
-/// Whether a gaff handlers file declares a handler that runs `tundish pull`
-/// for every working agent: a top-level handler with no `when` scope that
-/// gaff would run. The runnable rules follow gaff's `Handler::problems`:
-/// an absolute command, flush events only, and a cadence above zero unless
-/// the handler blocks the stop.
-fn declares_tundish_pull(text: &str) -> bool {
-    let Ok(file) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text) else {
-        return false;
+/// What `gaff check --handlers` prints under `env`: one `ok   <name> ->
+/// <argv>` line for each top-level handler gaff would run, a `FAIL` line
+/// for each it refuses, and no `ok` line when it refuses the whole file.
+/// Empty when gaff is not on the `PATH` in `env` or cannot run.
+fn gaff_handler_check(env: &[(String, String)], home: &Path) -> String {
+    let path_var = env
+        .iter()
+        .find(|(key, _)| key == "PATH")
+        .map(|(_, value)| value.as_str())
+        .unwrap_or_default();
+    let Some(gaff) = crate::harness::find_on_path("gaff", path_var) else {
+        return String::new();
     };
-    let Some(handlers) = file.get("handlers").and_then(|h| h.as_sequence()) else {
-        return false;
-    };
-    handlers.iter().any(runs_tundish_pull_everywhere)
+    std::process::Command::new(gaff)
+        .args(["check", "--handlers"])
+        .env_clear()
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .current_dir(home)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
 }
 
-fn runs_tundish_pull_everywhere(handler: &serde_yaml_ng::Value) -> bool {
-    let Some(command) = handler.get("command").and_then(|c| c.as_sequence()) else {
-        return false;
-    };
-    let Some(program) = command.first().and_then(|p| p.as_str()).map(Path::new) else {
-        return false;
-    };
-    let runs_tundish_pull = program.is_absolute()
-        && program.file_name().and_then(|name| name.to_str()) == Some("tundish")
-        && command.get(1).and_then(|s| s.as_str()) == Some("pull");
-    let events: Vec<&str> = handler
-        .get("events")
-        .and_then(|e| e.as_sequence())
-        .map(|e| e.iter().filter_map(|event| event.as_str()).collect())
+/// Whether a `tundish pull` handler reaches every working agent: gaff's
+/// own check passes a handler that runs `tundish pull`, and the handlers
+/// file declares it at the top level with no `when` scope. gaff decides
+/// whether a handler runs; the file only says where it runs.
+fn declares_tundish_pull(handlers_yaml: &str, gaff_check: &str) -> bool {
+    let file = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(handlers_yaml).ok();
+    let unscoped: Vec<&str> = file
+        .as_ref()
+        .and_then(|file| file.get("handlers"))
+        .and_then(serde_yaml_ng::Value::as_sequence)
+        .map(|handlers| {
+            handlers
+                .iter()
+                .filter(|handler| {
+                    handler.get("when").is_none_or(|when| {
+                        when.is_null()
+                            || when
+                                .as_mapping()
+                                .is_some_and(serde_yaml_ng::Mapping::is_empty)
+                    })
+                })
+                .filter_map(|handler| handler.get("name").and_then(serde_yaml_ng::Value::as_str))
+                .collect()
+        })
         .unwrap_or_default();
-    let flushes = !events.is_empty() && events.iter().all(|e| FLUSH_EVENTS.contains(e));
-    let cadence = |key: &str| {
-        handler
-            .get("every")
-            .and_then(|every| every.get(key))
-            .and_then(serde_yaml_ng::Value::as_u64)
-    };
-    let counts = [cadence("tool_calls"), cadence("prompts")];
-    let blocks = handler
-        .get("blocks")
-        .and_then(serde_yaml_ng::Value::as_bool)
-        .unwrap_or(false);
-    let fires = if blocks {
-        counts.iter().all(Option::is_none) && events.contains(&"stop")
-    } else {
-        counts.iter().any(Option::is_some) && !counts.contains(&Some(0))
-    };
-    runs_tundish_pull && flushes && fires && handler.get("when").is_none()
+    gaff_check
+        .lines()
+        .filter_map(|line| line.strip_prefix("ok "))
+        .filter_map(|rest| rest.trim_start().split_once(" -> "))
+        .any(|(name, argv)| {
+            let mut words = argv.split_whitespace();
+            let program = words
+                .next()
+                .and_then(|p| Path::new(p).file_name())
+                .and_then(|n| n.to_str());
+            program == Some("tundish") && words.next() == Some("pull") && unscoped.contains(&name)
+        })
 }
 
 #[cfg(test)]
@@ -307,96 +321,51 @@ fn runs_tundish_pull_everywhere(handler: &serde_yaml_ng::Value) -> bool {
 mod tests {
     use super::*;
 
+    /// A top-level handler named `tundish`, in the list form gaff reads.
+    const HANDLERS: &str = "handlers:\n  - name: tundish\n    events: [tool_batch, stop]\n    command:\n      - /h/bin/tundish\n      - pull\n      - --due\n    every:\n      tool_calls: 1\n";
+
+    /// `gaff check --handlers` (gaff 0.1.4) passing that handler.
+    const GAFF_OK: &str = "ok   4 guard(s)\nok   tundish -> /h/bin/tundish pull --due\nnote: this directory is not trusted, so no handler runs here. Run `gaff trust`.\n";
+
     #[test]
-    fn a_tundish_pull_handler_is_found_in_list_form() {
-        let text = "handlers:\n  - name: tundish\n    events: [tool_batch, stop]\n    command:\n      - /home/u/.nix-profile/bin/tundish\n      - pull\n      - --due\n    every:\n      tool_calls: 1\n";
-        assert!(declares_tundish_pull(text));
+    fn a_handler_gaff_passes_counts() {
+        assert!(declares_tundish_pull(HANDLERS, GAFF_OK));
     }
 
     #[test]
-    fn a_comment_naming_tundish_pull_is_not_a_handler() {
-        let text = "# tundish pull runs here later\nhandlers:\n  - name: other\n    command: [/usr/bin/true]\n";
-        assert!(!declares_tundish_pull(text));
+    fn a_handler_or_file_gaff_refuses_does_not_count() {
+        let refused = "ok   4 guard(s)\nFAIL handler `tundish`: the command must be an absolute path, not `tundish`.\n";
+        assert!(!declares_tundish_pull(HANDLERS, refused));
+        // A refused file prints to stderr only, and an absent gaff prints
+        // nothing: no ok line either way.
+        assert!(!declares_tundish_pull(HANDLERS, ""));
     }
 
     #[test]
-    fn a_profile_only_tundish_handler_does_not_count() {
-        let text =
-            "handlers: []\nprofiles:\n  p:\n    - name: t\n      command: [/bin/tundish, pull]\n";
-        assert!(!declares_tundish_pull(text));
-    }
-
-    #[test]
-    fn another_tundish_subcommand_or_bad_yaml_does_not_count() {
+    fn another_program_or_subcommand_does_not_count() {
         assert!(!declares_tundish_pull(
-            "handlers:\n  - name: t\n    command: [/bin/tundish, push]\n"
+            HANDLERS,
+            "ok   tundish -> /usr/bin/other pull --due\n"
         ));
-        assert!(!declares_tundish_pull("handlers: [unclosed"));
-    }
-
-    /// One top-level handler built from its parts, for the cases gaff refuses.
-    fn one(command: &str, rest: &str) -> String {
-        format!("handlers:\n  - name: t\n    command: {command}\n{rest}")
-    }
-
-    const RUNNABLE: &str = "    events: [tool_batch]\n    every:\n      tool_calls: 1\n";
-
-    #[test]
-    fn a_runnable_handler_counts_and_a_blocking_stop_handler_needs_no_cadence() {
-        assert!(declares_tundish_pull(&one(
-            "[/bin/tundish, pull]",
-            RUNNABLE
-        )));
-        assert!(declares_tundish_pull(&one(
-            "[/bin/tundish, pull]",
-            "    events: [stop]\n    blocks: true\n"
-        )));
+        assert!(!declares_tundish_pull(
+            HANDLERS,
+            "ok   tundish -> /h/bin/tundish push\n"
+        ));
     }
 
     #[test]
-    fn another_program_running_pull_does_not_count() {
-        assert!(!declares_tundish_pull(&one(
-            "[/usr/bin/other, pull]",
-            RUNNABLE
-        )));
+    fn a_name_the_file_does_not_declare_at_the_top_level_does_not_count() {
+        let profile_only = "handlers: []\nprofiles:\n  p:\n    - name: tundish\n      command: [/h/bin/tundish, pull]\n";
+        assert!(!declares_tundish_pull(profile_only, GAFF_OK));
+        assert!(!declares_tundish_pull("handlers: [unclosed", GAFF_OK));
     }
 
     #[test]
-    fn a_relative_command_does_not_count_because_gaff_never_runs_it() {
-        assert!(!declares_tundish_pull(&one("[tundish, pull]", RUNNABLE)));
-    }
-
-    #[test]
-    fn a_handler_without_runnable_events_does_not_count() {
-        let cadence = "    every:\n      tool_calls: 1\n";
-        assert!(!declares_tundish_pull(&one(
-            "[/bin/tundish, pull]",
-            cadence
-        )));
-        assert!(!declares_tundish_pull(&one(
-            "[/bin/tundish, pull]",
-            &format!("    events: [tool_call]\n{cadence}")
-        )));
-    }
-
-    #[test]
-    fn a_handler_without_a_firing_cadence_does_not_count() {
-        assert!(!declares_tundish_pull(&one(
-            "[/bin/tundish, pull]",
-            "    events: [tool_batch]\n"
-        )));
-        assert!(!declares_tundish_pull(&one(
-            "[/bin/tundish, pull]",
-            "    events: [tool_batch]\n    every:\n      tool_calls: 0\n"
-        )));
-    }
-
-    #[test]
-    fn a_handler_scoped_by_when_does_not_reach_every_agent() {
-        assert!(!declares_tundish_pull(&one(
-            "[/bin/tundish, pull]",
-            &format!("{RUNNABLE}    when:\n      cwd_prefix: /repo\n")
-        )));
+    fn a_when_scope_keeps_a_handler_from_every_agent_and_an_empty_one_does_not() {
+        let scoped = format!("{HANDLERS}    when:\n      cwd_prefix: /repo\n");
+        assert!(!declares_tundish_pull(&scoped, GAFF_OK));
+        let empty = format!("{HANDLERS}    when: {{}}\n");
+        assert!(declares_tundish_pull(&empty, GAFF_OK));
     }
 
     #[test]
