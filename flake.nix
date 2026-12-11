@@ -63,11 +63,9 @@
             inherit src;
             cargoLock = {
               lockFile = ./Cargo.lock;
-              # The one git dependency needs its checkout hash. crates.io
-              # dependencies are vendored from the lock without one.
-              outputHashes = {
-                "rig-claude-code-0.1.0" = "sha256-fCt4VI5grAPMoxFn1iSYpaWtpRUqtI2aaww+cI5Wtyo=";
-              };
+              # The git dependency (rig-claude-code) is fetched with
+              # builtins.fetchGit, so Cargo.lock alone pins it.
+              allowBuiltinFetchGit = true;
             };
             # The tests run in kersh's own CI. The nix build produces the
             # binary; its unit tests spawn subprocesses and its end-to-end
