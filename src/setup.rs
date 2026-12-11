@@ -232,8 +232,7 @@ pub fn carried(env: &[(String, String)], home: &Path) -> Vec<SetupItem> {
     ));
 
     let handlers = config_path.with_file_name("handlers.yml");
-    let tundish =
-        std::fs::read_to_string(&handlers).is_ok_and(|text| text.contains("tundish pull"));
+    let tundish = std::fs::read_to_string(&handlers).is_ok_and(|text| declares_tundish_pull(&text));
     items.push(item(
         "tundish handler",
         tundish,
@@ -250,10 +249,60 @@ pub fn carried(env: &[(String, String)], home: &Path) -> Vec<SetupItem> {
     items
 }
 
+/// Whether a gaff handlers file declares a user-level handler that runs
+/// `tundish pull`.
+fn declares_tundish_pull(text: &str) -> bool {
+    let Ok(file) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text) else {
+        return false;
+    };
+    let Some(handlers) = file.get("handlers").and_then(|h| h.as_sequence()) else {
+        return false;
+    };
+    handlers.iter().any(|handler| {
+        let Some(command) = handler.get("command").and_then(|c| c.as_sequence()) else {
+            return false;
+        };
+        let program = command
+            .first()
+            .and_then(|p| p.as_str())
+            .and_then(|p| Path::new(p).file_name())
+            .and_then(|name| name.to_str());
+        let subcommand = command.get(1).and_then(|s| s.as_str());
+        program == Some("tundish") && subcommand == Some("pull")
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tundish_pull_handler_is_found_in_list_form() {
+        let text = "handlers:\n  - name: tundish\n    events: [tool_batch, stop]\n    command:\n      - /home/u/.nix-profile/bin/tundish\n      - pull\n      - --due\n    every:\n      tool_calls: 1\n";
+        assert!(declares_tundish_pull(text));
+    }
+
+    #[test]
+    fn a_comment_naming_tundish_pull_is_not_a_handler() {
+        let text = "# tundish pull runs here later\nhandlers:\n  - name: other\n    command: [/usr/bin/true]\n";
+        assert!(!declares_tundish_pull(text));
+    }
+
+    #[test]
+    fn a_profile_only_tundish_handler_does_not_count() {
+        let text =
+            "handlers: []\nprofiles:\n  p:\n    - name: t\n      command: [/bin/tundish, pull]\n";
+        assert!(!declares_tundish_pull(text));
+    }
+
+    #[test]
+    fn another_tundish_subcommand_or_bad_yaml_does_not_count() {
+        assert!(!declares_tundish_pull(
+            "handlers:\n  - name: t\n    command: [/bin/tundish, push]\n"
+        ));
+        assert!(!declares_tundish_pull("handlers: [unclosed"));
+    }
 
     #[test]
     fn names_are_read_from_a_list_of_maps() {
