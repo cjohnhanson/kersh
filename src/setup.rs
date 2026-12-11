@@ -249,8 +249,14 @@ pub fn carried(env: &[(String, String)], home: &Path) -> Vec<SetupItem> {
     items
 }
 
-/// Whether a gaff handlers file declares a user-level handler that runs
-/// `tundish pull`.
+/// The events at which gaff flushes a handler's output into the session.
+const FLUSH_EVENTS: [&str; 4] = ["session_start", "prompt", "tool_batch", "stop"];
+
+/// Whether a gaff handlers file declares a handler that runs `tundish pull`
+/// for every working agent: a top-level handler with no `when` scope that
+/// gaff would run. The runnable rules follow gaff's `Handler::problems`:
+/// an absolute command, flush events only, and a cadence above zero unless
+/// the handler blocks the stop.
 fn declares_tundish_pull(text: &str) -> bool {
     let Ok(file) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(text) else {
         return false;
@@ -258,18 +264,42 @@ fn declares_tundish_pull(text: &str) -> bool {
     let Some(handlers) = file.get("handlers").and_then(|h| h.as_sequence()) else {
         return false;
     };
-    handlers.iter().any(|handler| {
-        let Some(command) = handler.get("command").and_then(|c| c.as_sequence()) else {
-            return false;
-        };
-        let program = command
-            .first()
-            .and_then(|p| p.as_str())
-            .and_then(|p| Path::new(p).file_name())
-            .and_then(|name| name.to_str());
-        let subcommand = command.get(1).and_then(|s| s.as_str());
-        program == Some("tundish") && subcommand == Some("pull")
-    })
+    handlers.iter().any(runs_tundish_pull_everywhere)
+}
+
+fn runs_tundish_pull_everywhere(handler: &serde_yaml_ng::Value) -> bool {
+    let Some(command) = handler.get("command").and_then(|c| c.as_sequence()) else {
+        return false;
+    };
+    let Some(program) = command.first().and_then(|p| p.as_str()).map(Path::new) else {
+        return false;
+    };
+    let runs_tundish_pull = program.is_absolute()
+        && program.file_name().and_then(|name| name.to_str()) == Some("tundish")
+        && command.get(1).and_then(|s| s.as_str()) == Some("pull");
+    let events: Vec<&str> = handler
+        .get("events")
+        .and_then(|e| e.as_sequence())
+        .map(|e| e.iter().filter_map(|event| event.as_str()).collect())
+        .unwrap_or_default();
+    let flushes = !events.is_empty() && events.iter().all(|e| FLUSH_EVENTS.contains(e));
+    let cadence = |key: &str| {
+        handler
+            .get("every")
+            .and_then(|every| every.get(key))
+            .and_then(serde_yaml_ng::Value::as_u64)
+    };
+    let counts = [cadence("tool_calls"), cadence("prompts")];
+    let blocks = handler
+        .get("blocks")
+        .and_then(serde_yaml_ng::Value::as_bool)
+        .unwrap_or(false);
+    let fires = if blocks {
+        counts.iter().all(Option::is_none) && events.contains(&"stop")
+    } else {
+        counts.iter().any(Option::is_some) && !counts.contains(&Some(0))
+    };
+    runs_tundish_pull && flushes && fires && handler.get("when").is_none()
 }
 
 #[cfg(test)]
@@ -302,6 +332,71 @@ mod tests {
             "handlers:\n  - name: t\n    command: [/bin/tundish, push]\n"
         ));
         assert!(!declares_tundish_pull("handlers: [unclosed"));
+    }
+
+    /// One top-level handler built from its parts, for the cases gaff refuses.
+    fn one(command: &str, rest: &str) -> String {
+        format!("handlers:\n  - name: t\n    command: {command}\n{rest}")
+    }
+
+    const RUNNABLE: &str = "    events: [tool_batch]\n    every:\n      tool_calls: 1\n";
+
+    #[test]
+    fn a_runnable_handler_counts_and_a_blocking_stop_handler_needs_no_cadence() {
+        assert!(declares_tundish_pull(&one(
+            "[/bin/tundish, pull]",
+            RUNNABLE
+        )));
+        assert!(declares_tundish_pull(&one(
+            "[/bin/tundish, pull]",
+            "    events: [stop]\n    blocks: true\n"
+        )));
+    }
+
+    #[test]
+    fn another_program_running_pull_does_not_count() {
+        assert!(!declares_tundish_pull(&one(
+            "[/usr/bin/other, pull]",
+            RUNNABLE
+        )));
+    }
+
+    #[test]
+    fn a_relative_command_does_not_count_because_gaff_never_runs_it() {
+        assert!(!declares_tundish_pull(&one("[tundish, pull]", RUNNABLE)));
+    }
+
+    #[test]
+    fn a_handler_without_runnable_events_does_not_count() {
+        let cadence = "    every:\n      tool_calls: 1\n";
+        assert!(!declares_tundish_pull(&one(
+            "[/bin/tundish, pull]",
+            cadence
+        )));
+        assert!(!declares_tundish_pull(&one(
+            "[/bin/tundish, pull]",
+            &format!("    events: [tool_call]\n{cadence}")
+        )));
+    }
+
+    #[test]
+    fn a_handler_without_a_firing_cadence_does_not_count() {
+        assert!(!declares_tundish_pull(&one(
+            "[/bin/tundish, pull]",
+            "    events: [tool_batch]\n"
+        )));
+        assert!(!declares_tundish_pull(&one(
+            "[/bin/tundish, pull]",
+            "    events: [tool_batch]\n    every:\n      tool_calls: 0\n"
+        )));
+    }
+
+    #[test]
+    fn a_handler_scoped_by_when_does_not_reach_every_agent() {
+        assert!(!declares_tundish_pull(&one(
+            "[/bin/tundish, pull]",
+            &format!("{RUNNABLE}    when:\n      cwd_prefix: /repo\n")
+        )));
     }
 
     #[test]
