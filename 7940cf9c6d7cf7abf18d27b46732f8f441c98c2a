@@ -1,0 +1,3 @@
+signoff[review-code] PASS 7940cf9 read-only; range-diff against 2ebf3d8 differs only in hunk context beside #21's test; diff stats vs base identical (19 files +587/-34); #21 CODEX_FLAGS --approve-for-me and its test intact; no conflict markers; round-2 findings carry
+
+signoff[review-tests] PASS 7940cf9 mutation reasoning from 2ebf3d8 carries unchanged; codex_takes_approve_for_me_and_refuses_the_removed_full_auto and the three agy tests complete; pre-push gate green on this head; earlier pty ENXIO in a restore test is pane spawn, not this change
