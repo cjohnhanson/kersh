@@ -125,6 +125,21 @@ Other OSC seen: OSC 0 (window title) and OSC 8 (hyperlinks). Verdict: Claude Cod
 
 Kitty-protocol terminals are installed: Ghostty 1.3.1 and WezTerm; kitty is not. Neither offers a CLI that sends a real key event: `wezterm cli send-text` sends text "as though it were pasted", and `ghostty +help` lists no input action. A real Shift+Enter needs key injection into a desktop window, and the check belongs to the rmux server with `extended-keys on`, which these probes do not run. Verdict: **not testable without driving a desktop window**; left for the session-host checks, through keystrokes into a dedicated WezTerm window.
 
+## 7. agy
+
+agy 1.5.21 (the Antigravity CLI), run on 2026-12-22 with a temporary `HOME` and Application Default Credentials passed by path.
+
+| Probe | Result |
+|---|---|
+| `agy '--print=-Reply with the single word dash.' --output-format stream-json` | `status` `SUCCESS`, `response` `dash`: one `--print=` argument carries a prompt that starts with a dash |
+| `agy -p -- 'Reply with the single word ok.' --output-format stream-json` | no `result` event: the prompt does not reach the run |
+| a print run, then `agy --conversation=<id> '--print=Reply with the single word two.'` | the same `conversation_id`, `num_turns` 2, `response` `two` |
+| interactive `agy '--prompt-interactive=…'` in a tmux pane, then `lsof` on its pid | the process holds `<home>/.gemini/antigravity-cli/conversations/<uuid>.db` open, with its `-wal` and `-shm` files |
+
+Verdict: kersh passes the prompt as one `--print=` or `--prompt-interactive=` argument, resumes with `--conversation=<id>`, and reads a new conversation's id from the `init` event (headless) or from the database file the process holds open (interactive).
+
+Two cases leave the record `running` while agy waits for a person. A first interactive run in a new `HOME` opens a colour-scheme picker before the prompt runs. In print mode, agy refuses a command it may not run without asking, and still ends with `status` `SUCCESS` and exit 0; the refusal is only in the result's `denied_actions` list.
+
 ## Cleanup
 
 - Raw stream files (`*.jsonl`), stderr captures (`*.err`), and both `script -r` recordings were deleted after extraction, as was a temporary copy of `~/.codex/config.toml` used to check it was not modified.

@@ -115,7 +115,7 @@ impl Field {
     const fn hint(self) -> &'static str {
         match self {
             Self::Agent => "an agent file; or leave empty and give a harness",
-            Self::Harness => "rig, claude-code, or codex",
+            Self::Harness => "rig, claude-code, codex, or agy",
             Self::Mode => "headless or interactive",
             Self::Runtime => "a runtime from runtimes.yml",
             Self::Cwd => "the working directory",

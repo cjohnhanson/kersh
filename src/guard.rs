@@ -41,6 +41,8 @@ pub fn user_hook_files(harness: Harness, env: &[(String, String)]) -> Vec<PathBu
                 .map_or_else(|| home(env).join(".codex"), PathBuf::from);
             vec![dir.join("hooks.json"), dir.join("config.toml")]
         }
+        // agy loads user hooks from here only, not from its settings file.
+        Harness::Agy => vec![home(env).join(".gemini").join("config").join("hooks.json")],
         Harness::Rig => Vec::new(),
     }
 }
@@ -52,6 +54,7 @@ fn project_hook_files(harness: Harness, cwd: &Path) -> Vec<PathBuf> {
             cwd.join(".claude").join("settings.json"),
             cwd.join(".claude").join("settings.local.json"),
         ],
+        Harness::Agy => vec![cwd.join(".agents").join("hooks.json")],
         Harness::Codex | Harness::Rig => Vec::new(),
     }
 }

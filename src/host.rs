@@ -698,6 +698,9 @@ impl Host {
             (Some(conversation), false) => LaunchConversation::New(Some(&conversation.id)),
             (None, _) => LaunchConversation::New(None),
         };
+        // A headless harness reads its prompt on standard input, except
+        // agy, which takes it as the value of `--print`.
+        let prompt_in_argv = record.mode == Mode::Interactive || record.harness == Harness::Agy;
         let spec = LaunchSpec {
             harness: record.harness,
             mode: record.mode,
@@ -707,11 +710,7 @@ impl Host {
             system_text: system_text.as_deref(),
             flags: &record.agent_flags,
             conversation,
-            prompt_arg: if record.mode == Mode::Interactive {
-                prompt_arg
-            } else {
-                None
-            },
+            prompt_arg: if prompt_in_argv { prompt_arg } else { None },
             rig: rig_run(record, &self.entry),
         };
         let file = LaunchFile {
@@ -723,11 +722,7 @@ impl Host {
             argv: harness::argv(&spec),
             env: env.to_vec(),
             cwd: record.environment.cwd.clone(),
-            stdin: if record.mode == Mode::Headless {
-                stdin
-            } else {
-                None
-            },
+            stdin: if prompt_in_argv { None } else { stdin },
             preface,
             hold,
         };
@@ -1024,7 +1019,7 @@ impl Host {
 
     /// The conversation a harness reported, for a record that has none.
     fn discover_conversation(&self, record: &Record) -> Option<Conversation> {
-        if record.harness != Harness::Codex {
+        if !matches!(record.harness, Harness::Codex | Harness::Agy) {
             return None;
         }
         match record.mode {
@@ -1038,7 +1033,12 @@ impl Host {
                 }),
             Mode::Interactive => {
                 let pid = record.harness_pid?;
-                crate::discover::codex_rollout(pid).map(|id| Conversation {
+                let found = if record.harness == Harness::Agy {
+                    crate::discover::agy_conversation(pid)
+                } else {
+                    crate::discover::codex_rollout(pid)
+                };
+                found.map(|id| Conversation {
                     id,
                     source: ConversationSource::Rollout,
                 })
@@ -1055,8 +1055,8 @@ impl Host {
             let note = std::fs::read_to_string(self.paths.note(&record.id))
                 .ok()
                 .and_then(|text| serde_json::from_str::<Note>(&text).ok());
-            let wants_conversation =
-                record.conversation.is_none() && record.harness == Harness::Codex;
+            let wants_conversation = record.conversation.is_none()
+                && matches!(record.harness, Harness::Codex | Harness::Agy);
             let note_changes = note.as_ref().is_some_and(|note| {
                 let unfolded_exit = note.exit.as_ref().is_some_and(|exit| {
                     record.state == State::Running

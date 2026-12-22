@@ -92,7 +92,7 @@ kersh finds `agents/<name>/AGENT.md` under the nearest root above your directory
 
 ### Running sessions
 
-A session runs a harness in a terminal pane. Pass an agent name to `kersh start`, or choose `--harness` or `--runtime` instead. Choose `rig`, `claude-code`, or `codex` for `--harness`:
+A session runs a harness in a terminal pane. Pass an agent name to `kersh start`, or choose `--harness` or `--runtime` instead. Choose `rig`, `claude-code`, `codex`, or `agy` for `--harness`:
 
 ```sh
 kersh start --harness claude-code

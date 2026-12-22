@@ -45,6 +45,15 @@ pub fn codex_dir(env: &[(String, String)]) -> Option<PathBuf> {
         .or_else(|| home_dir(env, ".codex"))
 }
 
+/// Whether agy keeps conversation `id`:
+/// `~/.gemini/antigravity-cli/conversations/<id>.db`. agy reads no
+/// variable that moves this directory. The file is never opened.
+#[must_use]
+pub fn agy_conversation_exists(env: &[(String, String)], id: &str) -> bool {
+    home_dir(env, ".gemini/antigravity-cli/conversations")
+        .is_some_and(|dir| dir.join(format!("{id}.db")).is_file())
+}
+
 /// The subdirectories of `dir`, by name.
 fn subdirs(dir: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(dir)

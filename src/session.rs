@@ -22,6 +22,8 @@ pub enum Harness {
     Rig,
     ClaudeCode,
     Codex,
+    /// The Antigravity CLI.
+    Agy,
 }
 
 impl Harness {
@@ -32,6 +34,7 @@ impl Harness {
             Self::Rig => "rig",
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
+            Self::Agy => "agy",
         }
     }
 
@@ -42,6 +45,7 @@ impl Harness {
             Self::Rig => "kersh",
             Self::ClaudeCode => "claude",
             Self::Codex => "codex",
+            Self::Agy => "agy",
         }
     }
 
@@ -50,7 +54,7 @@ impl Harness {
     pub const fn default_mode(self) -> Mode {
         match self {
             Self::Rig => Mode::Headless,
-            Self::ClaudeCode | Self::Codex => Mode::Interactive,
+            Self::ClaudeCode | Self::Codex | Self::Agy => Mode::Interactive,
         }
     }
 }
@@ -69,8 +73,9 @@ impl std::str::FromStr for Harness {
             "rig" => Ok(Self::Rig),
             "claude-code" => Ok(Self::ClaudeCode),
             "codex" => Ok(Self::Codex),
+            "agy" => Ok(Self::Agy),
             other => Err(format!(
-                "`{other}` is not a harness; use rig, claude-code, or codex"
+                "`{other}` is not a harness; use rig, claude-code, codex, or agy"
             )),
         }
     }
@@ -601,7 +606,12 @@ mod tests {
 
     #[test]
     fn names_round_trip() {
-        for harness in [Harness::Rig, Harness::ClaudeCode, Harness::Codex] {
+        for harness in [
+            Harness::Rig,
+            Harness::ClaudeCode,
+            Harness::Codex,
+            Harness::Agy,
+        ] {
             assert_eq!(harness.as_str().parse::<Harness>().unwrap(), harness);
         }
         assert_eq!(

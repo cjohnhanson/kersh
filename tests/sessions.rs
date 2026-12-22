@@ -18,6 +18,7 @@ use serde_json::Value;
 
 const CLAUDE_STREAM: &str = include_str!("fixtures/claude-stream.jsonl");
 const CODEX_STREAM: &str = include_str!("fixtures/codex-stream.jsonl");
+const AGY_STREAM: &str = include_str!("fixtures/agy-stream.jsonl");
 
 /// A fake Claude Code. Headless (`-p`), it reads the prompt on stdin:
 /// `stream` replays the canned stream, `hang` prints init and sleeps,
@@ -84,6 +85,30 @@ echo "fake codex waiting"
 sleep 600
 "#;
 
+/// A fake agy. Print mode (`--print=<prompt>`) replays the canned stream
+/// and records what it got on stdin; interactive, it holds its
+/// conversation database open the way agy's own process does, and waits.
+const FAKE_AGY: &str = r#"#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.999.0"; exit 0; fi
+put() { cat > "$1.tmp" && mv "$1.tmp" "$1"; }
+mkdir -p "$HOME/fakelog"
+log="$HOME/fakelog/$KERSH_SESSION.$$"
+printf '%s\n' "$@" | put "$log.args"
+for a in "$@"; do
+  case "$a" in
+    --print=*)
+      put "$log.stdin"
+      cat "$HOME/agy-stream.jsonl"
+      exit 0 ;;
+  esac
+done
+d="$HOME/.gemini/antigravity-cli/conversations"
+mkdir -p "$d"
+exec 3>>"$d/0c2070ff-1111-4222-8333-444455556666.db"
+echo "fake agy waiting"
+sleep 600
+"#;
+
 struct Env {
     root: tempfile::TempDir,
 }
@@ -125,6 +150,8 @@ impl Env {
         std::fs::write(env.home().join("codex-stream.jsonl"), CODEX_STREAM).unwrap();
         write_exe(&env.bin().join("claude"), FAKE_CLAUDE);
         write_exe(&env.bin().join("codex"), FAKE_CODEX);
+        std::fs::write(env.home().join("agy-stream.jsonl"), AGY_STREAM).unwrap();
+        write_exe(&env.bin().join("agy"), FAKE_AGY);
         env
     }
 
@@ -1402,6 +1429,51 @@ fn codex_ids_come_from_its_stream_and_from_its_open_rollout_file() {
 }
 
 #[test]
+fn agy_takes_its_prompt_as_an_argument_and_its_id_comes_from_the_stream_or_its_open_database() {
+    let env = Env::new();
+    let headless = env.start(&["--harness", "agy", "--mode", "headless"], "-do it");
+    let record = env.wait_state(&headless, "ended");
+    assert_eq!(
+        record["conversation"]["id"],
+        "0c2070ff-9a36-4851-92cc-48eb80d1b0a1"
+    );
+    assert_eq!(record["conversation"]["source"], "stream");
+    let kinds: Vec<String> = events(&env, &headless, 0)
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        kinds,
+        ["init", "turn", "tool", "tool_result", "other", "result"]
+    );
+    let args = env.fake_log(&headless, ".args");
+    let args: Vec<&str> = args.lines().collect();
+    assert_eq!(&args[..2], ["--output-format", "stream-json"]);
+    assert_eq!(args.last(), Some(&"--print=-do it"));
+    let stdin: Vec<u64> = std::fs::read_dir(env.home().join("fakelog"))
+        .unwrap()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with(&format!("{headless}."))
+                && entry.path().extension().is_some_and(|ext| ext == "stdin")
+        })
+        .map(|entry| entry.metadata().unwrap().len())
+        .collect();
+    assert_eq!(stdin, [0], "no prompt on stdin");
+
+    let interactive = env.start(&["--harness", "agy"], "go");
+    let record = env.wait(&interactive, "the conversation id", |r| {
+        r["conversation"].is_object()
+    });
+    assert_eq!(
+        record["conversation"]["id"],
+        "0c2070ff-1111-4222-8333-444455556666"
+    );
+    assert_eq!(record["conversation"]["source"], "rollout");
+}
+
+#[test]
 fn ps_follow_streams_each_record_change() {
     let env = Env::new();
     let id = env.start(&["--harness", "claude-code"], "wait");
@@ -1508,6 +1580,8 @@ fn harness_list_reports_each_build_on_the_login_path() {
     assert_eq!(lines[0]["version"], "2.1.999 (Claude Code)");
     assert_eq!(lines[1]["harness"], "codex");
     assert_eq!(lines[1]["version"], "codex-cli 0.999.0");
+    assert_eq!(lines[2]["harness"], "agy");
+    assert_eq!(lines[2]["version"], "1.999.0");
 }
 
 #[test]

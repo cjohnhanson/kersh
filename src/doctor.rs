@@ -335,6 +335,27 @@ pub fn guard_states(
                     .to_owned(),
             ),
         ],
+        Harness::Agy => modes
+            .into_iter()
+            .map(|mode| {
+                if registered {
+                    (
+                        mode,
+                        CheckState::Guarded,
+                        "agy runs gaff's registered PreToolUse hook; a gaff fault lets the call \
+                         through, because a refusal on agy is any non-zero exit"
+                            .to_owned(),
+                    )
+                } else {
+                    (
+                        mode,
+                        CheckState::Unguarded,
+                        "gaff's hooks are not registered; `kersh setup agy` registers them"
+                            .to_owned(),
+                    )
+                }
+            })
+            .collect(),
     }
 }
 

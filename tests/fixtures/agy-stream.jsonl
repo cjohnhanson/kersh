@@ -1,0 +1,6 @@
+{"event":"init","conversation_id":"0c2070ff-9a36-4851-92cc-48eb80d1b0a1","init":{"cwd":"/w","tools":["run_command"],"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"0c2070ff-9a36-4851-92cc-48eb80d1b0a1","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"step_update","step_update":{"conversation_id":"0c2070ff-9a36-4851-92cc-48eb80d1b0a1","step_index":1,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls"}}}}
+{"event":"step_update","step_update":{"conversation_id":"0c2070ff-9a36-4851-92cc-48eb80d1b0a1","step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","duration_seconds":0.07,"tool_info":{"name":"run_command","parameters":{"CommandLine":"ls"},"output":"a\r\n"}}}
+{"event":"step_update","step_update":{"conversation_id":"0c2070ff-9a36-4851-92cc-48eb80d1b0a1","step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"done"}}
+{"event":"result","result":{"conversation_id":"0c2070ff-9a36-4851-92cc-48eb80d1b0a1","status":"SUCCESS","response":"done\n","duration_seconds":1.4,"num_turns":1}}

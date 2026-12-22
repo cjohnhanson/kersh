@@ -189,10 +189,43 @@ pub fn rollout_id(path: &str) -> Option<String> {
     shaped.then(|| id.to_owned())
 }
 
+/// The uuid in an agy conversation file name
+/// (`<agy home>/conversations/<uuid>.db`), if `path` names one.
+#[must_use]
+pub fn agy_conversation_id(path: &str) -> Option<String> {
+    let (dir, name) = path.rsplit_once('/')?;
+    if !dir.ends_with("/conversations") {
+        return None;
+    }
+    let id = name.strip_suffix(".db")?;
+    let shaped = id.len() == 36
+        && id.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        });
+    shaped.then(|| id.to_owned())
+}
+
 /// The conversation id of the Codex process `pid`, from the rollout file
 /// it or a descendant holds open.
 #[must_use]
 pub fn codex_rollout(pid: i32) -> Option<String> {
+    open_file_id(pid, rollout_id)
+}
+
+/// The conversation id of the agy process `pid`, from the conversation
+/// database it or a descendant holds open.
+#[must_use]
+pub fn agy_conversation(pid: i32) -> Option<String> {
+    open_file_id(pid, agy_conversation_id)
+}
+
+/// The first id `parse` finds among the files `pid` and its descendants
+/// hold open.
+fn open_file_id(pid: i32, parse: fn(&str) -> Option<String>) -> Option<String> {
     let lsof = tool(&["/usr/sbin/lsof", "/usr/bin/lsof", "/sbin/lsof"])?;
     let pids: Vec<String> = descendants(pid).iter().map(ToString::to_string).collect();
     let output = std::process::Command::new(lsof)
@@ -204,7 +237,7 @@ pub fn codex_rollout(pid: i32) -> Option<String> {
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|line| line.strip_prefix('n'))
-        .find_map(rollout_id)
+        .find_map(parse)
 }
 
 #[cfg(test)]
@@ -223,6 +256,27 @@ mod tests {
         );
         assert_eq!(rollout_id("/h/notes.jsonl"), None);
         assert_eq!(rollout_id("/h/rollout-short.jsonl"), None);
+    }
+
+    #[test]
+    fn the_agy_id_comes_from_its_conversation_database_name() {
+        let id = "0c2070ff-9a36-4851-92cc-48eb80d1b0a1";
+        assert_eq!(
+            agy_conversation_id(&format!("/h/.gemini/antigravity-cli/conversations/{id}.db"))
+                .as_deref(),
+            Some(id)
+        );
+        assert_eq!(
+            agy_conversation_id(&format!(
+                "/h/.gemini/antigravity-cli/conversations/{id}.db-wal"
+            )),
+            None
+        );
+        assert_eq!(
+            agy_conversation_id(&format!("/h/.gemini/antigravity-cli/{id}.db")),
+            None
+        );
+        assert!(command_runs(&format!("agy --conversation={id}"), "agy", id));
     }
 
     #[test]

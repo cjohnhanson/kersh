@@ -347,6 +347,7 @@ impl Host {
         match record.harness {
             Harness::ClaudeCode => crate::restore::claude_transcript_exists(&env, &conversation.id),
             Harness::Codex => crate::restore::codex_rollout_exists(&env, &conversation.id),
+            Harness::Agy => crate::restore::agy_conversation_exists(&env, &conversation.id),
             Harness::Rig => false,
         }
     }
