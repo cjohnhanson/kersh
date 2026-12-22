@@ -341,9 +341,9 @@ pub fn guard_states(
                 if registered {
                     (
                         mode,
-                        CheckState::Guarded,
-                        "agy runs gaff's registered PreToolUse hook; a gaff fault lets the call \
-                         through, because a refusal on agy is any non-zero exit"
+                        CheckState::Unconfirmed,
+                        "gaff's hooks are registered, but agy ignores a hook that exits \
+                         non-zero, which is how gaff refuses; kersh refuses a profiled agy start"
                             .to_owned(),
                     )
                 } else {
@@ -593,6 +593,16 @@ mod tests {
         );
         assert_eq!(
             states(Harness::Rig, false, false),
+            [(Headless, Unguarded), (Interactive, Unguarded)]
+        );
+        // agy ignores a hook's non-zero exit, the way gaff refuses, and no
+        // probe has shown a gaff refusal blocking an agy tool call.
+        assert_eq!(
+            states(Harness::Agy, true, true),
+            [(Headless, Unconfirmed), (Interactive, Unconfirmed)]
+        );
+        assert_eq!(
+            states(Harness::Agy, false, true),
             [(Headless, Unguarded), (Interactive, Unguarded)]
         );
     }

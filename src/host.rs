@@ -698,9 +698,25 @@ impl Host {
             (Some(conversation), false) => LaunchConversation::New(Some(&conversation.id)),
             (None, _) => LaunchConversation::New(None),
         };
-        // A headless harness reads its prompt on standard input, except
-        // agy, which takes it as the value of `--print`.
-        let prompt_in_argv = record.mode == Mode::Interactive || record.harness == Harness::Agy;
+        // A headless harness reads its prompt file on standard input; agy
+        // reads it there as one `user` event, so it gets a file of its own.
+        let stdin = if (record.harness, record.mode) == (Harness::Agy, Mode::Headless) {
+            match harness::agy_prompt(system_text.as_deref(), prompt_arg, resume) {
+                Some(prompt) => {
+                    let path = self
+                        .paths
+                        .session(&record.id)
+                        .join(format!("agy-prompt-{}.jsonl", record.launches));
+                    crate::paths::write_private(&path, harness::agy_stdin(&prompt).as_bytes())
+                        .map_err(|error| SessionError::failed(error.to_string()))?;
+                    Some(path)
+                }
+                None => None,
+            }
+        } else {
+            stdin
+        };
+        let prompt_in_argv = record.mode == Mode::Interactive;
         let spec = LaunchSpec {
             harness: record.harness,
             mode: record.mode,

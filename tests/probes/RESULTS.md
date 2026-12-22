@@ -135,10 +135,14 @@ agy 1.5.21 (the Antigravity CLI), run on 2026-12-22 with a temporary `HOME` and 
 | `agy -p -- 'Reply with the single word ok.' --output-format stream-json` | no `result` event: the prompt does not reach the run |
 | a print run, then `agy --conversation=<id> '--print=Reply with the single word two.'` | the same `conversation_id`, `num_turns` 2, `response` `two` |
 | interactive `agy '--prompt-interactive=…'` in a tmux pane, then `lsof` on its pid | the process holds `<home>/.gemini/antigravity-cli/conversations/<uuid>.db` open, with its `-wal` and `-shm` files |
+| `agy --input-format stream-json --output-format stream-json` with stdin one line, `{"event":"user","message":{"content":"-Reply with the single word stdin."}}` | one turn, `status` `SUCCESS`, `response` `stdin`, exit 0 when stdin closes |
+| `--print` runs asked to `touch` a file, with `command(touch)` allowed in `--settings`, under four user `PreToolUse` hooks in `~/.gemini/config/hooks.json` | no hook: the file is made. A hook that prints `{}` and exits 0, one that exits 2, and one that prints `{"decision":"deny"}`: no file in each. The probe cannot tell an exit-2 refusal from the others |
 
-Verdict: kersh passes the prompt as one `--print=` or `--prompt-interactive=` argument, resumes with `--conversation=<id>`, and reads a new conversation's id from the `init` event (headless) or from the database file the process holds open (interactive).
+Verdict: kersh gives headless agy its prompt on stdin as one `user` event, and interactive agy one `--prompt-interactive=` argument. It resumes with `--conversation=<id>`, and reads a new conversation's id from the `init` event (headless) or from the database file the process holds open (interactive).
 
-Two cases leave the record `running` while agy waits for a person. A first interactive run in a new `HOME` opens a colour-scheme picker before the prompt runs. In print mode, agy refuses a command it may not run without asking, and still ends with `status` `SUCCESS` and exit 0; the refusal is only in the result's `denied_actions` list.
+agy's hook docs (`hooks.md`, "Timeouts and failure behavior") say a user hook that exits non-zero fails open, and that only exit 0 with `{"decision": "deny"}` blocks a call. gaff refuses with exit 2, so kersh reports agy's guard as unconfirmed and refuses a profiled agy start.
+
+A first interactive run in a new `HOME` opens a colour-scheme picker before the prompt runs, while the record says `running`. A headless run that refuses a command it may not run without asking still ends with `status` `SUCCESS` and exit 0; the refusal is only in the result's `denied_actions` list.
 
 ## Cleanup
 

@@ -105,7 +105,7 @@ kersh ps
 kersh attach <id>
 ```
 
-To detach without stopping, press `C-]`. rig defaults to `headless`; Claude Code and Codex default to `interactive`. `--mode` chooses either. A `headless` session requires `--prompt-file` and displays events without a controlling terminal; an `interactive` session accepts terminal input.
+To detach without stopping, press `C-]`. rig defaults to `headless`; Claude Code, Codex and agy default to `interactive`. `--mode` chooses either. A `headless` session requires `--prompt-file` and displays events without a controlling terminal; an `interactive` session accepts terminal input.
 
 A `running` session has an active harness or awaits restore after a signal. A `held` session awaits a person or `kersh resume` after failure or interruption. Exit `0` or stopping means `ended`; disappearance without an exit note means `lost`.
 
@@ -159,7 +159,7 @@ kersh doctor
 
 It reports harnesses, host, session server, the `kersh-host` unit, hooks and guards without writing. Optional checks cover zettel memory, almanac skills, tisket tasks and plans, tundish delivery, and their configuration. Required: kersh and gaff on login `PATH`, plus hooks for detected harnesses. Running hosts and session servers must match this kersh's version. Missing requirements mean exit `1`.
 
-With `kersh setup claude-code` or `kersh setup codex`, you register gaff hooks and check wiring. Missing pieces produce exit `1`.
+With `kersh setup claude-code`, `kersh setup codex` or `kersh setup agy`, you register gaff hooks and check wiring. Missing pieces produce exit `1`.
 
 ## Integration with gaff
 

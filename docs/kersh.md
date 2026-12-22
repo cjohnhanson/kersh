@@ -70,7 +70,7 @@ kersh start --harness codex
 kersh start --runtime worker --prompt-file task.txt
 ```
 
-With `--mode` you select `headless` or `interactive`. The default harness is `rig` with mode `headless` while Claude Code, Codex and agy default to `interactive`. Headless execution needs `--prompt-file` for stdin and has no controlling terminal, so opening `/dev/tty` fails instead of blocking. The wrapper reads piped stdout and stderr and writes one rendered line per event to the pane.
+With `--mode` you select `headless` or `interactive`. The default harness is `rig` with mode `headless` while Claude Code, Codex and agy default to `interactive`. Headless execution needs `--prompt-file` for stdin (agy gets it there as one `user` event) and has no controlling terminal, so opening `/dev/tty` fails instead of blocking. The wrapper reads piped stdout and stderr and writes one rendered line per event to the pane.
 
 Settings resolve through kersh defaults, the agent's runtime, its fields, your `--runtime` preset and then individual flags. Although later settings win, a profile can only be replaced by another, never removed.
 
@@ -150,7 +150,7 @@ Runtime fields `harness`, `mode` and `model` select execution settings; `environ
 
 To prevent changes to harness configuration, hooks or code loading, runtime `env` rejects these prefixes and names:
 
-- Prefixes: `CLAUDE_`, `CODEX_`, `ANTHROPIC_`, `OPENAI_`, `GAFF_`,
+- Prefixes: `CLAUDE_`, `CODEX_`, `AGY_`, `ANTIGRAVITY_`, `ANTHROPIC_`, `OPENAI_`, `GAFF_`,
   `KERSH_`, `XDG_`, `LD_`, `DYLD_`, `BUN_`, `NODE_`.
 - Names: `HOME`, `PATH`, `SHELL`, `COLORTERM`, `COLORFGBG`.
 
@@ -183,7 +183,7 @@ kersh service stop
 
 ## Governance with gaff
 
-With a `profile`, kersh runs under gaff; without one it runs ungoverned. Before starting, kersh checks that gaff knows the profile and the harness and mode run its hooks. It also checks registration at the harness's settings location. Missing or broken gaff aborts execution. `KERSH_GAFF` selects the binary (default `gaff` on `PATH`).
+With a `profile`, kersh runs under gaff; without one it runs ungoverned. Before starting, kersh checks that gaff knows the profile and the harness and mode run its hooks. It refuses a profiled agy start: agy ignores a hook that exits non-zero, and that exit is how gaff refuses. It also checks registration at the harness's settings location. Missing or broken gaff aborts execution. `KERSH_GAFF` selects the binary (default `gaff` on `PATH`).
 
 Register hooks for your harness with `setup`:
 

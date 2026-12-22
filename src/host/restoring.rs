@@ -481,6 +481,7 @@ impl Host {
         if !turn_ran {
             let what = match record.harness {
                 Harness::Codex => "rollout",
+                Harness::Agy => "conversation database",
                 _ => "transcript",
             };
             return hold(format!(

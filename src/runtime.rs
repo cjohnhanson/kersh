@@ -182,7 +182,8 @@ pub fn safe_model(model: &str) -> bool {
 }
 
 /// Prefixes of the variable families a runtime may not set: the harnesses'
-/// own settings (`CLAUDE_`, `CODEX_`, `ANTHROPIC_`, `OPENAI_`), gaff's and
+/// own settings (`CLAUDE_`, `CODEX_`, `AGY_`, `ANTIGRAVITY_`, `ANTHROPIC_`,
+/// `OPENAI_`), gaff's and
 /// kersh's (`GAFF_`, `KERSH_`), where tools find their configuration
 /// (`XDG_`), the dynamic loader's (`LD_`, `DYLD_`), and the JavaScript
 /// runtimes' (`BUN_`, `NODE_`), whose options such as `BUN_OPTIONS` and
@@ -190,6 +191,8 @@ pub fn safe_model(model: &str) -> bool {
 pub const RESERVED_ENV_PREFIXES: &[&str] = &[
     "CLAUDE_",
     "CODEX_",
+    "AGY_",
+    "ANTIGRAVITY_",
     "ANTHROPIC_",
     "OPENAI_",
     "GAFF_",
@@ -533,6 +536,8 @@ mod tests {
         "CLAUDE_CODE_SIMPLE",
         "CLAUDE_CONFIG_DIR",
         "CODEX_HOME",
+        "AGY_ADC_AUTH",
+        "ANTIGRAVITY_CONVERSATION_ID",
         "ANTHROPIC_BASE_URL",
         "OPENAI_BASE_URL",
         "GAFF_HANDLERS",

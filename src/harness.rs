@@ -76,16 +76,24 @@ pub fn argv(spec: &LaunchSpec<'_>) -> Vec<String> {
     }
 }
 
-/// agy (the Antigravity CLI) chooses its own conversation id, takes its
-/// prompt as the value of `--print` or `--prompt-interactive`, and has no
-/// flag that adds instructions. So the prompt goes in one `--print=` or
+/// agy (the Antigravity CLI) chooses its own conversation id and has no
+/// flag that adds instructions, so a new conversation's first prompt
+/// starts with them ([`agy_prompt`]). Headless, agy reads the prompt on
+/// stdin as one `user` event ([`agy_stdin`]); interactive, it takes one
 /// `--prompt-interactive=` argument (a prompt after a separate `--` gave
-/// no result), and a new conversation's first prompt starts with the
-/// instructions. `tests/probes/RESULTS.md` records the probes.
+/// no result). `tests/probes/RESULTS.md` records the probes.
 fn agy_argv(spec: &LaunchSpec<'_>) -> Vec<String> {
     let mut argv = vec![spec.program.display().to_string()];
     if spec.mode == Mode::Headless {
-        argv.extend(["--output-format".to_owned(), "stream-json".to_owned()]);
+        argv.extend(
+            [
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+            ]
+            .map(str::to_owned),
+        );
     }
     let resume = if let Conversation::Resume(id) = spec.conversation {
         argv.push(format!("--conversation={id}"));
@@ -97,21 +105,32 @@ fn agy_argv(spec: &LaunchSpec<'_>) -> Vec<String> {
         argv.push(format!("--model={model}"));
     }
     argv.extend(spec.flags.iter().cloned());
-    let instructions = spec
-        .system_text
-        .filter(|text| !resume && !text.trim().is_empty());
-    let prompt = match (instructions, spec.prompt_arg) {
+    if spec.mode == Mode::Interactive
+        && let Some(prompt) = agy_prompt(spec.system_text, spec.prompt_arg, resume)
+    {
+        argv.push(format!("--prompt-interactive={prompt}"));
+    }
+    argv
+}
+
+/// An agy prompt: the instructions before a new conversation's first
+/// prompt, and the prompt alone on a resume.
+#[must_use]
+pub fn agy_prompt(system_text: Option<&str>, prompt: Option<&str>, resume: bool) -> Option<String> {
+    let instructions = system_text.filter(|text| !resume && !text.trim().is_empty());
+    match (instructions, prompt) {
         (Some(text), Some(prompt)) => Some(format!("{}\n\n{prompt}", text.trim_end())),
         (Some(text), None) => Some(text.trim_end().to_owned()),
         (None, prompt) => prompt.map(str::to_owned),
-    };
-    match (spec.mode, prompt) {
-        (Mode::Headless, Some(prompt)) => argv.push(format!("--print={prompt}")),
-        (Mode::Headless, None) => argv.push("--print=".to_owned()),
-        (Mode::Interactive, Some(prompt)) => argv.push(format!("--prompt-interactive={prompt}")),
-        (Mode::Interactive, None) => {}
     }
-    argv
+}
+
+/// The stdin of a headless agy launch: `prompt` as one `user` event line,
+/// for `--input-format stream-json`.
+#[must_use]
+pub fn agy_stdin(prompt: &str) -> String {
+    let event = serde_json::json!({"event": "user", "message": {"content": prompt}});
+    format!("{event}\n")
 }
 
 fn rig_argv(spec: &LaunchSpec<'_>) -> Vec<String> {
@@ -715,24 +734,31 @@ mod tests {
         assert!(check_flags(Harness::Codex, &strings(&["--trust"])).is_err());
     }
 
-    /// `-p -- <prompt>` gave no result; `--print=<prompt>` as one argument
-    /// works, a leading dash included (probed with agy 1.5.21).
+    /// Headless agy reads its prompt on stdin as one `user` event, so a
+    /// prompt of any size never meets the argument limit; the argv carries
+    /// no prompt (probed with agy 1.5.21).
     #[test]
-    fn agy_headless_takes_the_prompt_as_one_print_argument() {
+    fn agy_headless_reads_its_prompt_as_a_user_event_on_stdin() {
         let mut headless = spec(Harness::Agy, Mode::Headless, Conversation::New(None));
-        headless.prompt_arg = Some("-go");
-        headless.system_text = None;
         headless.model = Some("gemini-x");
         assert_eq!(
             argv(&headless),
             strings(&[
                 "/bin/h",
+                "--input-format",
+                "stream-json",
                 "--output-format",
                 "stream-json",
                 "--model=gemini-x",
-                "--print=-go",
             ])
         );
+        let line = agy_stdin("-go");
+        let event: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(
+            event,
+            serde_json::json!({"event": "user", "message": {"content": "-go"}})
+        );
+        assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
     }
 
     /// agy chooses the conversation id and has no flag that adds
@@ -750,16 +776,24 @@ mod tests {
             argv(&new),
             strings(&["/bin/h", "--prompt-interactive=be brief\n\ngo"])
         );
-        let mut headless = spec(Harness::Agy, Mode::Headless, Conversation::Resume("c-2"));
-        headless.prompt_arg = Some("next");
+        assert_eq!(
+            agy_prompt(Some("be brief"), Some("go"), false).as_deref(),
+            Some("be brief\n\ngo")
+        );
+        assert_eq!(
+            agy_prompt(Some("be brief"), Some("go"), true).as_deref(),
+            Some("go")
+        );
+        let headless = spec(Harness::Agy, Mode::Headless, Conversation::Resume("c-2"));
         assert_eq!(
             argv(&headless),
             strings(&[
                 "/bin/h",
+                "--input-format",
+                "stream-json",
                 "--output-format",
                 "stream-json",
                 "--conversation=c-2",
-                "--print=next",
             ])
         );
     }

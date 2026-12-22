@@ -85,9 +85,9 @@ echo "fake codex waiting"
 sleep 600
 "#;
 
-/// A fake agy. Print mode (`--print=<prompt>`) replays the canned stream
-/// and records what it got on stdin; interactive, it holds its
-/// conversation database open the way agy's own process does, and waits.
+/// A fake agy. Headless (`--input-format`), it records its stdin and
+/// replays the canned stream; interactive, it holds its conversation
+/// database open the way agy's own process does, and waits.
 const FAKE_AGY: &str = r#"#!/bin/sh
 if [ "$1" = "--version" ]; then echo "1.999.0"; exit 0; fi
 put() { cat > "$1.tmp" && mv "$1.tmp" "$1"; }
@@ -96,7 +96,7 @@ log="$HOME/fakelog/$KERSH_SESSION.$$"
 printf '%s\n' "$@" | put "$log.args"
 for a in "$@"; do
   case "$a" in
-    --print=*)
+    --input-format)
       put "$log.stdin"
       cat "$HOME/agy-stream.jsonl"
       exit 0 ;;
@@ -1429,7 +1429,7 @@ fn codex_ids_come_from_its_stream_and_from_its_open_rollout_file() {
 }
 
 #[test]
-fn agy_takes_its_prompt_as_an_argument_and_its_id_comes_from_the_stream_or_its_open_database() {
+fn agy_reads_its_prompt_on_stdin_and_its_id_comes_from_the_stream_or_its_open_database() {
     let env = Env::new();
     let headless = env.start(&["--harness", "agy", "--mode", "headless"], "-do it");
     let record = env.wait_state(&headless, "ended");
@@ -1448,19 +1448,24 @@ fn agy_takes_its_prompt_as_an_argument_and_its_id_comes_from_the_stream_or_its_o
     );
     let args = env.fake_log(&headless, ".args");
     let args: Vec<&str> = args.lines().collect();
-    assert_eq!(&args[..2], ["--output-format", "stream-json"]);
-    assert_eq!(args.last(), Some(&"--print=-do it"));
-    let stdin: Vec<u64> = std::fs::read_dir(env.home().join("fakelog"))
-        .unwrap()
-        .flatten()
-        .filter(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            name.starts_with(&format!("{headless}."))
-                && entry.path().extension().is_some_and(|ext| ext == "stdin")
-        })
-        .map(|entry| entry.metadata().unwrap().len())
-        .collect();
-    assert_eq!(stdin, [0], "no prompt on stdin");
+    assert_eq!(
+        &args[..4],
+        [
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json"
+        ]
+    );
+    assert!(
+        !args.iter().any(|a| a.contains("do it")),
+        "no prompt in argv"
+    );
+    let stdin: Value = serde_json::from_str(env.fake_log(&headless, ".stdin").trim_end()).unwrap();
+    assert_eq!(
+        stdin,
+        serde_json::json!({"event": "user", "message": {"content": "-do it"}})
+    );
 
     let interactive = env.start(&["--harness", "agy"], "go");
     let record = env.wait(&interactive, "the conversation id", |r| {

@@ -113,6 +113,13 @@ pub fn check_profile(
              runs gaff's hooks; start it headless or without a profile"
         ));
     }
+    if harness == Harness::Agy {
+        return Err(format!(
+            "gaff profile `{profile}`: agy ignores a hook that exits non-zero, which is how gaff \
+             refuses, so kersh cannot confirm that gaff guards an agy session; start it without \
+             a profile"
+        ));
+    }
     let profiles =
         gaff_profiles(cwd, env).map_err(|error| format!("gaff profile `{profile}`: {error}"))?;
     if !profiles.iter().any(|name| name == profile) {
@@ -171,6 +178,14 @@ mod tests {
         let error =
             check_profile(Harness::Codex, Mode::Interactive, "w", Path::new("/"), &[]).unwrap_err();
         assert!(error.contains("interactive Codex"), "{error}");
+    }
+
+    #[test]
+    fn agy_with_a_profile_is_refused_in_both_modes() {
+        for mode in [Mode::Headless, Mode::Interactive] {
+            let error = check_profile(Harness::Agy, mode, "w", Path::new("/"), &[]).unwrap_err();
+            assert!(error.contains("agy"), "{error}");
+        }
     }
 
     #[test]
