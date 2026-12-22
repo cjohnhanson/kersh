@@ -1,0 +1,3 @@
+signoff[review-code] PASS 8b814cf codex 0.172 --help shows --approve-for-me uses the workspace-write sandbox and touches no hooks; -s and -a were already allowed and are wider; flag check and all three Codex entry points accept it
+
+signoff[review-tests] PASS 8b814cf the new test fails if --approve-for-me is dropped or --full-auto returns (red run on the old list: 1 failed)
