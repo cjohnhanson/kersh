@@ -1,0 +1,3 @@
+signoff[review-code] PASS 2ebf3d8 read-only; check_profile is the only profile gate and every agy start passes it; headless agy stdin is rebuilt per launch from prompt_arg and resume; interactive path unchanged for all harnesses; minor: agy doctor state naming, held_argv shows the first prompt for agy
+
+signoff[review-tests] PASS 2ebf3d8 mutation by reading; removing the agy check_profile branch reds agy_with_a_profile_is_refused_in_both_modes; removing the write_launch agy branch reds the agy stdin sessions test; the doctor Agy arm reds the_guard_states_follow_the_probe_results (red run before the fix: 2 failed); minor: no test reaches write_launch's agy resume path
