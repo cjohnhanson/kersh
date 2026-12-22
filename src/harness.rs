@@ -265,8 +265,10 @@ const CODEX_FLAGS: &[Allowed] = &[
         names: &["--search"],
         value: false,
     },
+    // Codex 0.172 renamed `--full-auto`: "Route approval requests through
+    // automatic review using the workspace-write sandbox" (`codex --help`).
     Allowed {
-        names: &["--full-auto"],
+        names: &["--approve-for-me"],
         value: false,
     },
 ];
@@ -629,6 +631,22 @@ mod tests {
             let error = check_flags(Harness::Codex, &strings(&flags)).unwrap_err();
             assert!(error.contains("is refused"), "{flags:?}: {error}");
         }
+    }
+
+    /// Codex 0.172 renamed `--full-auto` to `--approve-for-me`
+    /// (`codex --help`); a runtime naming the old flag starts a session
+    /// that Codex holds at once with "unexpected argument".
+    #[test]
+    fn codex_takes_approve_for_me_and_refuses_the_removed_full_auto() {
+        check_flags(Harness::Codex, &strings(&["--approve-for-me"])).unwrap();
+        let error = check_flags(Harness::Codex, &strings(&["--full-auto"])).unwrap_err();
+        assert!(
+            error.contains("not on the codex flag allow-list"),
+            "{error}"
+        );
+        // `--trust` saves folder trust into Codex's config, a user setting
+        // kersh never writes.
+        assert!(check_flags(Harness::Codex, &strings(&["--trust"])).is_err());
     }
 
     #[test]
