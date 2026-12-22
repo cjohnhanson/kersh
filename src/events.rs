@@ -158,6 +158,7 @@ pub fn parse_stdout(harness: Harness, line: &str) -> Parsed {
         Harness::ClaudeCode => parse_claude(value),
         Harness::Codex => parse_codex(value),
         Harness::Rig => parse_rig(value),
+        Harness::Agy => parse_agy(value),
     }
 }
 
@@ -249,6 +250,96 @@ fn parse_rig(value: Value) -> Parsed {
     parsed.status = line.status;
     parsed.is_error = line.is_error;
     parsed
+}
+
+/// One line of `agy --output-format stream-json`: `init`, `step_update`,
+/// or `result`, each with its payload under the key of the same name, as
+/// agy's headless docs describe. Text deltas stay `other`, so the summary
+/// list shows steps rather than fragments of words.
+fn parse_agy(value: Value) -> Parsed {
+    let event = str_field(&value, "event").unwrap_or_default().to_owned();
+    match event.as_str() {
+        "init" => {
+            let id = str_field(&value, "conversation_id").map(str::to_owned);
+            let summary = format!("conversation {}", id.as_deref().unwrap_or("?"));
+            let mut parsed = Parsed::new(EventKind::Init, summary, value);
+            parsed.conversation = id;
+            parsed
+        }
+        "step_update" => parse_agy_step(value),
+        "result" => {
+            let result = value.get("result").cloned().unwrap_or(Value::Null);
+            let status = str_field(&result, "status")
+                .unwrap_or("unknown")
+                .to_ascii_lowercase();
+            let denied: Vec<&str> = result
+                .get("denied_actions")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|action| {
+                            str_field(action, "display_name").or(str_field(action, "action"))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let error = str_field(&result, "error")
+                .map(|error| format!(": {}", shorten(error, INPUT_CHARS)))
+                .unwrap_or_default();
+            let denied = if denied.is_empty() {
+                String::new()
+            } else {
+                format!(", denied: {}", denied.join(", "))
+            };
+            let summary = format!("result: {status}{error}{denied}");
+            let mut parsed = Parsed::new(EventKind::Result, summary, value);
+            parsed.is_error = Some(status != "success");
+            parsed.status = Some(status);
+            parsed.conversation = str_field(&result, "conversation_id").map(str::to_owned);
+            parsed
+        }
+        other => Parsed::new(EventKind::Other, other.to_owned(), value),
+    }
+}
+
+fn parse_agy_step(value: Value) -> Parsed {
+    let step = value.get("step_update").cloned().unwrap_or(Value::Null);
+    let kind = str_field(&step, "step_type").unwrap_or_default();
+    let done = str_field(&step, "state") == Some("DONE");
+    match kind {
+        "tool" => {
+            let tool = str_field(&step, "tool_name").unwrap_or("tool").to_owned();
+            let info = step.get("tool_info").cloned().unwrap_or(Value::Null);
+            if done {
+                let error = info
+                    .get("error")
+                    .map(|error| str_field(error, "message").unwrap_or("failed").to_owned());
+                let summary = match &error {
+                    Some(message) => format!("tool result: {}", shorten(message, INPUT_CHARS)),
+                    None => "tool result: ok".to_owned(),
+                };
+                let mut parsed = Parsed::new(EventKind::ToolResult, summary, value);
+                parsed.tool = Some(tool);
+                parsed.is_error = Some(error.is_some());
+                parsed
+            } else {
+                let params = info.get("parameters").cloned().unwrap_or(Value::Null);
+                let input = str_field(&params, "CommandLine")
+                    .map_or_else(|| params.to_string(), str::to_owned);
+                let input = shorten(&input, INPUT_CHARS);
+                let mut parsed =
+                    Parsed::new(EventKind::Tool, format!("tool {tool}: {input}"), value);
+                parsed.tool = Some(tool);
+                parsed.input = Some(input);
+                parsed
+            }
+        }
+        "user_input" if done => Parsed::new(EventKind::Turn, "turn started", value),
+        other => {
+            let state = if done { "done" } else { "active" };
+            Parsed::new(EventKind::Other, format!("{other} {state}"), value)
+        }
+    }
 }
 
 fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -678,6 +769,50 @@ mod tests {
         assert_eq!(result.summary, "result: success, $0.41");
         assert_eq!(result.cost_usd, Some(0.41));
         assert_eq!(result.is_error, Some(false));
+    }
+
+    /// Lines in the shape agy 1.5.21 wrote in a real run, with the
+    /// conversation id, text, and command replaced.
+    #[test]
+    fn agy_lines_carry_the_conversation_the_tools_and_a_denial() {
+        let init = parse_stdout(
+            Harness::Agy,
+            r#"{"event":"init","conversation_id":"c-1","init":{"cwd":"/w","tools":["run_command"],"permission_mode":"request-review"}}"#,
+        );
+        assert_eq!(init.kind, EventKind::Init);
+        assert_eq!(init.conversation.as_deref(), Some("c-1"));
+        let tool = parse_stdout(
+            Harness::Agy,
+            r#"{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"ls"}}}}"#,
+        );
+        assert_eq!(tool.kind, EventKind::Tool);
+        assert_eq!(tool.summary, "tool run_command: ls");
+        let failed = parse_stdout(
+            Harness::Agy,
+            r#"{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":2,"state":"DONE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{},"error":{"type":"x","message":"no such file"}}}}"#,
+        );
+        assert_eq!(failed.kind, EventKind::ToolResult);
+        assert_eq!(failed.is_error, Some(true));
+        let delta = parse_stdout(
+            Harness::Agy,
+            r#"{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":3,"state":"ACTIVE","step_type":"agent_response","text_delta":"wor"}}"#,
+        );
+        assert_eq!(delta.kind, EventKind::Other);
+        // Headless agy ends a run whose command it refused with SUCCESS
+        // and exit 0; the denial must still show.
+        let result = parse_stdout(
+            Harness::Agy,
+            r#"{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","response":"","num_turns":1,"denied_actions":[{"action":"command","display_name":"Bash"}]}}"#,
+        );
+        assert_eq!(result.kind, EventKind::Result);
+        assert_eq!(result.summary, "result: success, denied: Bash");
+        assert_eq!(result.is_error, Some(false));
+        let canceled = parse_stdout(
+            Harness::Agy,
+            r#"{"event":"result","result":{"conversation_id":"c-1","status":"CANCELED","error":"stopped"}}"#,
+        );
+        assert_eq!(canceled.summary, "result: canceled: stopped");
+        assert_eq!(canceled.is_error, Some(true));
     }
 
     #[test]

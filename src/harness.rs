@@ -72,7 +72,65 @@ pub fn argv(spec: &LaunchSpec<'_>) -> Vec<String> {
         Harness::ClaudeCode => claude_argv(spec),
         Harness::Codex => codex_argv(spec),
         Harness::Rig => rig_argv(spec),
+        Harness::Agy => agy_argv(spec),
     }
+}
+
+/// agy (the Antigravity CLI) chooses its own conversation id and has no
+/// flag that adds instructions, so a new conversation's first prompt
+/// starts with them ([`agy_prompt`]). Headless, agy reads the prompt on
+/// stdin as one `user` event ([`agy_stdin`]); interactive, it takes one
+/// `--prompt-interactive=` argument (a prompt after a separate `--` gave
+/// no result). `tests/probes/RESULTS.md` records the probes.
+fn agy_argv(spec: &LaunchSpec<'_>) -> Vec<String> {
+    let mut argv = vec![spec.program.display().to_string()];
+    if spec.mode == Mode::Headless {
+        argv.extend(
+            [
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+            ]
+            .map(str::to_owned),
+        );
+    }
+    let resume = if let Conversation::Resume(id) = spec.conversation {
+        argv.push(format!("--conversation={id}"));
+        true
+    } else {
+        false
+    };
+    if let Some(model) = spec.model {
+        argv.push(format!("--model={model}"));
+    }
+    argv.extend(spec.flags.iter().cloned());
+    if spec.mode == Mode::Interactive
+        && let Some(prompt) = agy_prompt(spec.system_text, spec.prompt_arg, resume)
+    {
+        argv.push(format!("--prompt-interactive={prompt}"));
+    }
+    argv
+}
+
+/// An agy prompt: the instructions before a new conversation's first
+/// prompt, and the prompt alone on a resume.
+#[must_use]
+pub fn agy_prompt(system_text: Option<&str>, prompt: Option<&str>, resume: bool) -> Option<String> {
+    let instructions = system_text.filter(|text| !resume && !text.trim().is_empty());
+    match (instructions, prompt) {
+        (Some(text), Some(prompt)) => Some(format!("{}\n\n{prompt}", text.trim_end())),
+        (Some(text), None) => Some(text.trim_end().to_owned()),
+        (None, prompt) => prompt.map(str::to_owned),
+    }
+}
+
+/// The stdin of a headless agy launch: `prompt` as one `user` event line,
+/// for `--input-format stream-json`.
+#[must_use]
+pub fn agy_stdin(prompt: &str) -> String {
+    let event = serde_json::json!({"event": "user", "message": {"content": prompt}});
+    format!("{event}\n")
 }
 
 fn rig_argv(spec: &LaunchSpec<'_>) -> Vec<String> {
@@ -273,6 +331,32 @@ const CODEX_FLAGS: &[Allowed] = &[
     },
 ];
 
+/// agy takes no flag that skips approvals (`--dangerously-skip-permissions`),
+/// replaces settings (`--settings`), or moves the session off this machine
+/// (`--remote-agent`, `--remote-control`).
+const AGY_FLAGS: &[Allowed] = &[
+    Allowed {
+        names: &["--mode"],
+        value: true,
+    },
+    Allowed {
+        names: &["--sandbox"],
+        value: false,
+    },
+    Allowed {
+        names: &["--add-dir"],
+        value: true,
+    },
+    Allowed {
+        names: &["--effort"],
+        value: true,
+    },
+    Allowed {
+        names: &["--print-timeout"],
+        value: true,
+    },
+];
+
 /// Codex `-c` keys a caller may not set: the feature and hook tables,
 /// and the instructions kersh composes.
 const CODEX_DENIED_KEYS: &[&str] = &[
@@ -288,6 +372,7 @@ pub fn check_flags(harness: Harness, flags: &[String]) -> Result<(), String> {
     let table = match harness {
         Harness::ClaudeCode => CLAUDE_FLAGS,
         Harness::Codex => CODEX_FLAGS,
+        Harness::Agy => AGY_FLAGS,
         Harness::Rig => {
             if let Some(flag) = flags.first() {
                 return Err(format!("rig takes no harness flags; `{flag}` is refused"));
@@ -423,7 +508,7 @@ fn version_of(path: &Path, login_env: &[(String, String)]) -> Result<String, Str
 /// Every harness kersh can host, with the build each would run.
 #[must_use]
 pub fn list(login_env: &[(String, String)]) -> Vec<HarnessBuild> {
-    [Harness::ClaudeCode, Harness::Codex]
+    [Harness::ClaudeCode, Harness::Codex, Harness::Agy]
         .into_iter()
         .map(|harness| match resolve(harness, login_env) {
             Ok(build) => HarnessBuild {
@@ -647,6 +732,89 @@ mod tests {
         // `--trust` saves folder trust into Codex's config, a user setting
         // kersh never writes.
         assert!(check_flags(Harness::Codex, &strings(&["--trust"])).is_err());
+    }
+
+    /// Headless agy reads its prompt on stdin as one `user` event, so a
+    /// prompt of any size never meets the argument limit; the argv carries
+    /// no prompt (probed with agy 1.5.21).
+    #[test]
+    fn agy_headless_reads_its_prompt_as_a_user_event_on_stdin() {
+        let mut headless = spec(Harness::Agy, Mode::Headless, Conversation::New(None));
+        headless.model = Some("gemini-x");
+        assert_eq!(
+            argv(&headless),
+            strings(&[
+                "/bin/h",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--model=gemini-x",
+            ])
+        );
+        let line = agy_stdin("-go");
+        let event: serde_json::Value = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(
+            event,
+            serde_json::json!({"event": "user", "message": {"content": "-go"}})
+        );
+        assert!(line.ends_with('\n') && line.matches('\n').count() == 1);
+    }
+
+    /// agy chooses the conversation id and has no flag that adds
+    /// instructions, so a new conversation's first prompt carries them and
+    /// a resume names the conversation.
+    #[test]
+    fn agy_resumes_by_conversation_and_puts_instructions_before_a_new_first_prompt() {
+        let resumed = spec(Harness::Agy, Mode::Interactive, Conversation::Resume("c-1"));
+        assert_eq!(
+            argv(&resumed),
+            strings(&["/bin/h", "--conversation=c-1", "--prompt-interactive=go"])
+        );
+        let new = spec(Harness::Agy, Mode::Interactive, Conversation::New(None));
+        assert_eq!(
+            argv(&new),
+            strings(&["/bin/h", "--prompt-interactive=be brief\n\ngo"])
+        );
+        assert_eq!(
+            agy_prompt(Some("be brief"), Some("go"), false).as_deref(),
+            Some("be brief\n\ngo")
+        );
+        assert_eq!(
+            agy_prompt(Some("be brief"), Some("go"), true).as_deref(),
+            Some("go")
+        );
+        let headless = spec(Harness::Agy, Mode::Headless, Conversation::Resume("c-2"));
+        assert_eq!(
+            argv(&headless),
+            strings(&[
+                "/bin/h",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--conversation=c-2",
+            ])
+        );
+    }
+
+    #[test]
+    fn agy_flags_keep_permissions_and_settings_with_kersh() {
+        check_flags(
+            Harness::Agy,
+            &strings(&["--mode", "accept-edits", "--sandbox", "--add-dir=/x"]),
+        )
+        .unwrap();
+        for flags in [
+            vec!["--dangerously-skip-permissions"],
+            vec!["--settings", "{}"],
+            vec!["--remote-agent"],
+        ] {
+            assert!(
+                check_flags(Harness::Agy, &strings(&flags)).is_err(),
+                "{flags:?}"
+            );
+        }
     }
 
     #[test]

@@ -125,6 +125,25 @@ Other OSC seen: OSC 0 (window title) and OSC 8 (hyperlinks). Verdict: Claude Cod
 
 Kitty-protocol terminals are installed: Ghostty 1.3.1 and WezTerm; kitty is not. Neither offers a CLI that sends a real key event: `wezterm cli send-text` sends text "as though it were pasted", and `ghostty +help` lists no input action. A real Shift+Enter needs key injection into a desktop window, and the check belongs to the rmux server with `extended-keys on`, which these probes do not run. Verdict: **not testable without driving a desktop window**; left for the session-host checks, through keystrokes into a dedicated WezTerm window.
 
+## 7. agy
+
+agy 1.5.21 (the Antigravity CLI), run on 2026-12-22 with a temporary `HOME` and Application Default Credentials passed by path.
+
+| Probe | Result |
+|---|---|
+| `agy '--print=-Reply with the single word dash.' --output-format stream-json` | `status` `SUCCESS`, `response` `dash`: one `--print=` argument carries a prompt that starts with a dash |
+| `agy -p -- 'Reply with the single word ok.' --output-format stream-json` | no `result` event: the prompt does not reach the run |
+| a print run, then `agy --conversation=<id> '--print=Reply with the single word two.'` | the same `conversation_id`, `num_turns` 2, `response` `two` |
+| interactive `agy '--prompt-interactive=…'` in a tmux pane, then `lsof` on its pid | the process holds `<home>/.gemini/antigravity-cli/conversations/<uuid>.db` open, with its `-wal` and `-shm` files |
+| `agy --input-format stream-json --output-format stream-json` with stdin one line, `{"event":"user","message":{"content":"-Reply with the single word stdin."}}` | one turn, `status` `SUCCESS`, `response` `stdin`, exit 0 when stdin closes |
+| `--print` runs asked to `touch` a file, with `command(touch)` allowed in `--settings`, under four user `PreToolUse` hooks in `~/.gemini/config/hooks.json` | no hook: the file is made. A hook that prints `{}` and exits 0, one that exits 2, and one that prints `{"decision":"deny"}`: no file in each. The probe cannot tell an exit-2 refusal from the others |
+
+Verdict: kersh gives headless agy its prompt on stdin as one `user` event, and interactive agy one `--prompt-interactive=` argument. It resumes with `--conversation=<id>`, and reads a new conversation's id from the `init` event (headless) or from the database file the process holds open (interactive).
+
+agy's hook docs (`hooks.md`, "Timeouts and failure behavior") say a user hook that exits non-zero fails open, and that only exit 0 with `{"decision": "deny"}` blocks a call. gaff refuses with exit 2, so kersh reports agy's guard as unconfirmed and refuses a profiled agy start.
+
+A first interactive run in a new `HOME` opens a colour-scheme picker before the prompt runs, while the record says `running`. A headless run that refuses a command it may not run without asking still ends with `status` `SUCCESS` and exit 0; the refusal is only in the result's `denied_actions` list.
+
 ## Cleanup
 
 - Raw stream files (`*.jsonl`), stderr captures (`*.err`), and both `script -r` recordings were deleted after extraction, as was a temporary copy of `~/.codex/config.toml` used to check it was not modified.

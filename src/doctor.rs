@@ -335,6 +335,27 @@ pub fn guard_states(
                     .to_owned(),
             ),
         ],
+        Harness::Agy => modes
+            .into_iter()
+            .map(|mode| {
+                if registered {
+                    (
+                        mode,
+                        CheckState::Unconfirmed,
+                        "gaff's hooks are registered, but agy ignores a hook that exits \
+                         non-zero, which is how gaff refuses; kersh refuses a profiled agy start"
+                            .to_owned(),
+                    )
+                } else {
+                    (
+                        mode,
+                        CheckState::Unguarded,
+                        "gaff's hooks are not registered; `kersh setup agy` registers them"
+                            .to_owned(),
+                    )
+                }
+            })
+            .collect(),
     }
 }
 
@@ -572,6 +593,16 @@ mod tests {
         );
         assert_eq!(
             states(Harness::Rig, false, false),
+            [(Headless, Unguarded), (Interactive, Unguarded)]
+        );
+        // agy ignores a hook's non-zero exit, the way gaff refuses, and no
+        // probe has shown a gaff refusal blocking an agy tool call.
+        assert_eq!(
+            states(Harness::Agy, true, true),
+            [(Headless, Unconfirmed), (Interactive, Unconfirmed)]
+        );
+        assert_eq!(
+            states(Harness::Agy, false, true),
             [(Headless, Unguarded), (Interactive, Unguarded)]
         );
     }

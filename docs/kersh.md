@@ -28,7 +28,7 @@ The caller supplies the situation with `--context-file` or a pipe.
 Use the bash tool to read files: cat, ls, rg, git diff, and so on.
 ```
 
-`name` must match the directory while `description` appears in `kersh list`. A harness runs your agent: built-in `rig`, Claude Code (`claude-code`) or Codex (`codex`). For rig the `model` field takes `<provider>/<model>`, which agents running only on another harness can omit.
+`name` must match the directory while `description` appears in `kersh list`. A harness runs your agent: built-in `rig`, Claude Code (`claude-code`), Codex (`codex`) or the Antigravity CLI (`agy`). For rig the `model` field takes `<provider>/<model>`, which agents running only on another harness can omit.
 
 `runtime` names the default execution preset. A gaff `profile` carries context, guards and a stop rule. gaff registers and runs guards. If you specify `skill`, kersh appends the almanac skill's body to the system prompt. It resolves skills through `KERSH_ALMANAC` (default `almanac`) and aborts if resolution fails.
 
@@ -70,7 +70,7 @@ kersh start --harness codex
 kersh start --runtime worker --prompt-file task.txt
 ```
 
-With `--mode` you select `headless` or `interactive`. The default harness is `rig` with mode `headless` while Claude Code and Codex default to `interactive`. Headless execution needs `--prompt-file` for stdin and has no controlling terminal, so opening `/dev/tty` fails instead of blocking. The wrapper reads piped stdout and stderr and writes one rendered line per event to the pane.
+With `--mode` you select `headless` or `interactive`. The default harness is `rig` with mode `headless` while Claude Code, Codex and agy default to `interactive`. Headless execution needs `--prompt-file` for stdin (agy gets it there as one `user` event) and has no controlling terminal, so opening `/dev/tty` fails instead of blocking. The wrapper reads piped stdout and stderr and writes one rendered line per event to the pane.
 
 Settings resolve through kersh defaults, the agent's runtime, its fields, your `--runtime` preset and then individual flags. Although later settings win, a profile can only be replaced by another, never removed.
 
@@ -126,7 +126,7 @@ kersh restart --mux
 
 The host restores missing panes whose records say `running` or `lost` at startup, after server loss or when a pane disappears. If you set `restore: false`, it disables restoration.
 
-When their saved conversation exists, interactive Claude Code and Codex sessions resume with `resume_prompt`; other sessions return with records `held` and their command ready. Panes retain size, directory and environment with the last screen capture and restore line printed above the agent. If another record or outside process holds the conversation, restoration leaves the record `held` to prevent concurrent processes.
+When their saved conversation exists, interactive Claude Code, Codex and agy sessions resume with `resume_prompt`; other sessions return with records `held` and their command ready. Panes retain size, directory and environment with the last screen capture and restore line printed above the agent. If another record or outside process holds the conversation, restoration leaves the record `held` to prevent concurrent processes.
 
 ## Runtimes
 
@@ -150,13 +150,13 @@ Runtime fields `harness`, `mode` and `model` select execution settings; `environ
 
 To prevent changes to harness configuration, hooks or code loading, runtime `env` rejects these prefixes and names:
 
-- Prefixes: `CLAUDE_`, `CODEX_`, `ANTHROPIC_`, `OPENAI_`, `GAFF_`,
+- Prefixes: `CLAUDE_`, `CODEX_`, `AGY_`, `ANTIGRAVITY_`, `ANTHROPIC_`, `OPENAI_`, `GAFF_`,
   `KERSH_`, `XDG_`, `LD_`, `DYLD_`, `BUN_`, `NODE_`.
 - Names: `HOME`, `PATH`, `SHELL`, `COLORTERM`, `COLORFGBG`.
 
 The prefix rule also covers future variables in those families. Although these restrictions guard against misconfiguration, they do not constrain other programs an agent can start as your user.
 
-Harness flags after `--` and runtime `flags` must pass a per-harness allow-list that denies unlisted options. Options that skip or replace gaff hooks are excluded. For Claude Code these include `--bare`, `--setting-sources` and `--settings` (kersh composes settings). For Codex they include `--dangerously-bypass-hook-trust`, `--enable`, `--disable` and `-c` keys under `features` or `hooks`.
+Harness flags after `--` and runtime `flags` must pass a per-harness allow-list that denies unlisted options. Options that skip or replace gaff hooks are excluded. For Claude Code these include `--bare`, `--setting-sources` and `--settings` (kersh composes settings). For Codex they include `--dangerously-bypass-hook-trust`, `--enable`, `--disable` and `-c` keys under `features` or `hooks`. For agy they include `--dangerously-skip-permissions`, `--settings`, `--remote-agent` and `--remote-control`.
 
 rig's Anthropic client gets its API key through environment variables. Harnesses inherit the login environment; kersh provides no credential storage, creation, encryption or enforcement.
 
@@ -183,13 +183,14 @@ kersh service stop
 
 ## Governance with gaff
 
-With a `profile`, kersh runs under gaff; without one it runs ungoverned. Before starting, kersh checks that gaff knows the profile and the harness and mode run its hooks. It also checks registration at the harness's settings location. Missing or broken gaff aborts execution. `KERSH_GAFF` selects the binary (default `gaff` on `PATH`).
+With a `profile`, kersh runs under gaff; without one it runs ungoverned. Before starting, kersh checks that gaff knows the profile and the harness and mode run its hooks. It refuses a profiled agy start: agy ignores a hook that exits non-zero, and that exit is how gaff refuses. It also checks registration at the harness's settings location. Missing or broken gaff aborts execution. `KERSH_GAFF` selects the binary (default `gaff` on `PATH`).
 
 Register hooks for your harness with `setup`:
 
 ```sh
 kersh setup claude-code
 kersh setup codex
+kersh setup agy
 ```
 
 `setup` runs `gaff init --host <harness>` and checks the wiring before exiting `1` if a piece is missing. gaff writes registration without kersh writing any harness settings or hook files.

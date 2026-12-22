@@ -347,6 +347,7 @@ impl Host {
         match record.harness {
             Harness::ClaudeCode => crate::restore::claude_transcript_exists(&env, &conversation.id),
             Harness::Codex => crate::restore::codex_rollout_exists(&env, &conversation.id),
+            Harness::Agy => crate::restore::agy_conversation_exists(&env, &conversation.id),
             Harness::Rig => false,
         }
     }
@@ -480,6 +481,7 @@ impl Host {
         if !turn_ran {
             let what = match record.harness {
                 Harness::Codex => "rollout",
+                Harness::Agy => "conversation database",
                 _ => "transcript",
             };
             return hold(format!(

@@ -41,6 +41,8 @@ pub fn user_hook_files(harness: Harness, env: &[(String, String)]) -> Vec<PathBu
                 .map_or_else(|| home(env).join(".codex"), PathBuf::from);
             vec![dir.join("hooks.json"), dir.join("config.toml")]
         }
+        // agy loads user hooks from here only, not from its settings file.
+        Harness::Agy => vec![home(env).join(".gemini").join("config").join("hooks.json")],
         Harness::Rig => Vec::new(),
     }
 }
@@ -52,6 +54,7 @@ fn project_hook_files(harness: Harness, cwd: &Path) -> Vec<PathBuf> {
             cwd.join(".claude").join("settings.json"),
             cwd.join(".claude").join("settings.local.json"),
         ],
+        Harness::Agy => vec![cwd.join(".agents").join("hooks.json")],
         Harness::Codex | Harness::Rig => Vec::new(),
     }
 }
@@ -108,6 +111,13 @@ pub fn check_profile(
         return Err(format!(
             "gaff profile `{profile}`: kersh has not verified that an interactive Codex session \
              runs gaff's hooks; start it headless or without a profile"
+        ));
+    }
+    if harness == Harness::Agy {
+        return Err(format!(
+            "gaff profile `{profile}`: agy ignores a hook that exits non-zero, which is how gaff \
+             refuses, so kersh cannot confirm that gaff guards an agy session; start it without \
+             a profile"
         ));
     }
     let profiles =
@@ -168,6 +178,14 @@ mod tests {
         let error =
             check_profile(Harness::Codex, Mode::Interactive, "w", Path::new("/"), &[]).unwrap_err();
         assert!(error.contains("interactive Codex"), "{error}");
+    }
+
+    #[test]
+    fn agy_with_a_profile_is_refused_in_both_modes() {
+        for mode in [Mode::Headless, Mode::Interactive] {
+            let error = check_profile(Harness::Agy, mode, "w", Path::new("/"), &[]).unwrap_err();
+            assert!(error.contains("agy"), "{error}");
+        }
     }
 
     #[test]

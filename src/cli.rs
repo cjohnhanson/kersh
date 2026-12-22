@@ -239,7 +239,7 @@ enum Command {
     /// Run gaff's registration for a harness and check its wiring.
     /// Exits 1 when a piece is missing.
     Setup {
-        /// claude-code or codex.
+        /// claude-code, codex, or agy.
         harness: Harness,
         #[command(flatten)]
         json: JsonArg,
@@ -348,7 +348,7 @@ struct StartArgs {
     /// A runtime from runtimes.yml, over the agent's own.
     #[arg(long, value_name = "NAME")]
     runtime: Option<String>,
-    /// rig, claude-code, or codex.
+    /// rig, claude-code, codex, or agy.
     #[arg(long, value_name = "HARNESS")]
     harness: Option<Harness>,
     /// headless or interactive.
