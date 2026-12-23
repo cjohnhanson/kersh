@@ -37,6 +37,32 @@ use crate::wrapper::Hold;
 /// The cause named when the session server was found gone.
 pub(super) const SERVER_STOPPED: &str = "the session server stopped";
 
+/// How many resumes after the session's own pane closed, inside
+/// `RESUME_WINDOW`, hold the next restore. A server stop or a reboot
+/// does not count: every session comes back after those.
+const RESUME_LIMIT: usize = 3;
+const RESUME_WINDOW: Duration = Duration::from_secs(5 * 60);
+
+/// How many of the record's restores in the window before `now` resumed
+/// it after its own pane closed. Restore times are fixed-width RFC 3339
+/// in UTC, so they compare as text.
+fn recent_pane_closes(record: &Record, now: std::time::SystemTime) -> usize {
+    let since = now
+        .checked_sub(RESUME_WINDOW)
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    let cutoff = crate::util::rfc3339(since);
+    record
+        .restores
+        .iter()
+        .filter(|r| {
+            r.outcome == RestoreOutcome::Resumed
+                && r.after.starts_with("its pane closed")
+                && r.at >= cutoff
+        })
+        .count()
+}
+
 /// How a session launches again.
 pub(super) enum How {
     /// Continue the recorded conversation. The prompt is the argument of
@@ -484,6 +510,16 @@ impl Host {
             };
             return hold(format!(
                 "no {what} of its conversation exists, so its first turn may not have run"
+            ));
+        }
+        // A harness that keeps dying on its own is held, not resumed
+        // again: each resume can start a paid turn.
+        let recent = recent_pane_closes(record, std::time::SystemTime::now());
+        if recent >= RESUME_LIMIT {
+            return hold(format!(
+                "it was resumed {recent} times in {} minutes and its pane closed each time; \
+                 RET resumes it once more",
+                RESUME_WINDOW.as_secs() / 60
             ));
         }
         let conversation = record
