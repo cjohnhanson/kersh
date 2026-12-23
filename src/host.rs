@@ -1583,6 +1583,51 @@ mod tests {
         assert!(reason.ends_with(&format!("kill -- -{pgid}")), "{reason}");
     }
 
+    /// The wrapper outlives the pane and reports the group as its last
+    /// act, so the stop waits for the wrapper its first note names.
+    #[tokio::test]
+    async fn a_stop_waits_for_a_wrapper_only_the_note_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host(tmp.path());
+        let (child, pgid) = own_group("/bin/sleep", &["60"]);
+        put(
+            &host,
+            &record("a", State::Running, None, &conversation_id()),
+        );
+        let path = host.paths.note("a");
+        let killed = tmp.path().join("killed");
+        let last = tmp.path().join("last.json");
+        // Once the pane is killed, it moves the last note into place, and
+        // `exec` makes that move its exit.
+        let (mut wrapper, wrapper_pid) = own_group(
+            "/bin/sh",
+            &[
+                "-c",
+                r#"until [ -f "$1" ]; do sleep 0.02; done; sleep 0.5; exec mv "$2" "$3""#,
+                "wrapper",
+                killed.to_str().unwrap(),
+                last.to_str().unwrap(),
+                path.to_str().unwrap(),
+            ],
+        );
+        let reaper = std::thread::spawn(move || wrapper.wait());
+        let by_wrapper = |pgid| Note {
+            wrapper_pid,
+            ..note(1, pgid)
+        };
+        crate::paths::write_json(&path, &by_wrapper(None)).unwrap();
+        crate::paths::write_json(&last, &by_wrapper(Some(pgid))).unwrap();
+        let fake = Fake {
+            note_on_kill: Some((killed, by_wrapper(None))),
+            ..Fake::default()
+        };
+        let stopped = host.stop_on(&fake, "a").await;
+        let _ = reaper.join();
+        end_group(child, pgid);
+        let reason = stopped.unwrap().reason.unwrap();
+        assert!(reason.ends_with(&format!("kill -- -{pgid}")), "{reason}");
+    }
+
     /// A group an earlier launch reported is not the stopped launch's, so
     /// the stop neither waits on it nor names it.
     #[tokio::test]
