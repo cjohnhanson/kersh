@@ -515,8 +515,10 @@ pub fn read_record(path: &Path) -> Result<Record, SessionError> {
             version: env!("CARGO_PKG_VERSION").to_owned(),
         });
     }
-    serde_json::from_value(value)
-        .map_err(|error| SessionError::failed(format!("{}: {error}", path.display())))
+    let mut record: Record = serde_json::from_value(value)
+        .map_err(|error| SessionError::failed(format!("{}: {error}", path.display())))?;
+    crate::restore::without_group_numbers(&mut record);
+    Ok(record)
 }
 
 /// Every record under `sessions`, sorted by creation time then id.

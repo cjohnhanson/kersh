@@ -229,19 +229,24 @@ fn fold_note(current: &mut Record, note: Note) {
     }
     current.wrapper_pid = Some(note.wrapper_pid);
     current.harness_pid = note.harness_pid;
+    // A group of this launch that was seen empty stays forgotten.
+    let emptied = current.pgid.is_none() && current.pgid_launch == Some(note.launch);
+    let pgid = note.pgid.filter(|_| !emptied);
     // A held pane runs no harness; the old group stays recorded, with
     // the launch that reported it, until it is seen empty. The record's
-    // boot id is its group's, so a note from another boot drops the group.
-    if note.boot_id.is_some() && note.boot_id != current.boot_id {
-        current.pgid = None;
-        current.pgid_launch = None;
-    }
-    if note.pgid.is_some() {
-        current.pgid = note.pgid;
-        current.pgid_launch = Some(note.launch);
-    }
-    if note.boot_id.is_some() {
+    // boot id is its group's, so a note from another boot drops the
+    // group, and a group whose boot is unknown keeps it unknown.
+    let old_unknown = pgid.is_none() && current.pgid.is_some() && current.boot_id.is_none();
+    if note.boot_id.is_some() && !old_unknown {
+        if note.boot_id != current.boot_id {
+            current.pgid = None;
+            current.pgid_launch = None;
+        }
         current.boot_id = note.boot_id;
+    }
+    if pgid.is_some() {
+        current.pgid = pgid;
+        current.pgid_launch = Some(note.launch);
     }
     if let Some(exit) = note.exit
         && current.state == State::Running
@@ -871,22 +876,26 @@ impl Host {
         self.end_pane(mux, &mut record).await?;
         if matches!(record.state, State::Running | State::Held | State::Lost) {
             // A child that ignores the hang-up outlives the pane. kersh
-            // kills no process it did not start; the stop says which group
+            // kills no process it did not start; the stop says that one
             // still runs, and the group stays recorded so a resume is
             // refused until it ends, as a restart is.
-            let survivors = match restoring::current_group(&record) {
-                Some(pgid) if !restoring::group_empties(pgid).await => Some(pgid),
-                _ => None,
+            let survives = match restoring::current_group(&record) {
+                Some(pgid) => !restoring::group_empties(pgid).await,
+                None => false,
             };
             let unchecked = restoring::unchecked_group_runs(&record).await;
             record.state = State::Ended;
-            record.reason = Some(match survivors {
-                Some(pgid) => format!(
-                    "stopped; a process of it still runs in process group {pgid}: kill -- -{pgid}"
-                ),
-                None if unchecked => crate::restore::STOP_UNCHECKED.to_owned(),
-                None => "stopped".to_owned(),
-            });
+            let reason = if survives {
+                crate::restore::STOP_LEFT
+            } else if unchecked {
+                crate::restore::STOP_UNCHECKED
+            } else {
+                crate::restore::STOPPED
+            };
+            record.reason = Some(reason.to_owned());
+            if restoring::group_emptied(&record) {
+                crate::restore::forget_group(&mut record);
+            }
             record.ended_at = Some(crate::util::now_rfc3339());
             record.held_run = None;
             self.save(&record)?;
@@ -1164,9 +1173,20 @@ impl Host {
         }
     }
 
-    /// Fold every live session's note into its record.
+    /// Fold every live session's note into its record, and forget each
+    /// process group that has emptied since its harness ended.
     async fn watch_once(&self) {
         for record in self.background_records() {
+            if restoring::group_emptied(&record) {
+                let _guard = self.writer.lock().await;
+                if let Ok(mut current) = self.load(&record.id)
+                    && current == record
+                {
+                    crate::restore::forget_group(&mut current);
+                    self.save_or_log(&current);
+                }
+                continue;
+            }
             if !matches!(record.state, State::Running | State::Held) {
                 continue;
             }
@@ -1667,7 +1687,7 @@ mod tests {
             &record("a", State::Running, None, &conversation_id()),
         );
         crate::paths::write_json(&host.paths.note("a"), &note(1, Some(pgid))).unwrap();
-        let stopped = host.stop_on(&fake, "a").await;
+        let stopped = host.stop_on(&fake, "a").await.map(crate::restore::shown);
         let resumed = host.resume_on(&fake, "a", None, None).await;
         end_group(child, pgid);
 
@@ -1706,7 +1726,7 @@ mod tests {
             note_on_kill: Some((host.paths.note("a"), last)),
             ..Fake::default()
         };
-        let stopped = host.stop_on(&fake, "a").await;
+        let stopped = host.stop_on(&fake, "a").await.map(crate::restore::shown);
         end_group(child, pgid);
         let reason = stopped.unwrap().reason.unwrap();
         assert!(reason.ends_with(&format!("kill -- -{pgid}")), "{reason}");
@@ -1751,7 +1771,10 @@ mod tests {
         crate::paths::write_json(&path, &by_wrapper(None)).unwrap();
         crate::paths::write_json(&last, &by_wrapper(Some(pgid))).unwrap();
         let reaper = std::thread::spawn(move || wrapper.wait());
-        let stopped = host.stop_on(&Fake::default(), "a").await;
+        let stopped = host
+            .stop_on(&Fake::default(), "a")
+            .await
+            .map(crate::restore::shown);
         let _ = reaper.join();
         end_group(child, pgid);
         let reason = stopped.unwrap().reason.unwrap();
@@ -1826,6 +1849,90 @@ mod tests {
             end_group(unrelated, pgid);
             let resumed = resumed.unwrap_or_else(|error| panic!("{boot:?} {noted}: {error}"));
             assert_eq!((resumed.launches, resumed.pgid), (3, None));
+            // Only an unknown boot leaves something to say.
+            let said = preface(&host, "a").contains("couldn't check");
+            assert_eq!(said, boot.is_none(), "{boot:?} {noted}");
+        }
+    }
+
+    /// What the last launch prints above the agent.
+    fn preface(host: &Host, id: &str) -> String {
+        let launch = std::fs::read_to_string(host.paths.launch(id)).unwrap();
+        let launch: LaunchFile = serde_json::from_str(&launch).unwrap();
+        launch.preface.unwrap_or_default()
+    }
+
+    /// A held pane starts nothing, so it does not say that a check for
+    /// another process did not run; the launch after it does.
+    #[tokio::test]
+    async fn a_held_pane_does_not_warn_of_an_unchecked_group() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host(tmp.path());
+        let (unrelated, pgid) = own_group("/bin/sleep", &["60"]);
+        let mut lost = record("a", State::Lost, None, &conversation_id());
+        lost.pgid = Some(pgid);
+        put(&host, &lost);
+        let how = restoring::How::Hold {
+            message: String::new(),
+            ret: None,
+        };
+        host.launch_again(&Fake::default(), &mut lost, how, None)
+            .await
+            .unwrap();
+        end_group(unrelated, pgid);
+        assert_eq!(preface(&host, "a"), "");
+        assert_eq!(lost.pgid, Some(pgid), "the next launch needs it");
+    }
+
+    /// A number of a group that was seen empty is forgotten, and the note
+    /// that names it does not bring it back: a later group can have it.
+    #[tokio::test]
+    async fn a_group_seen_empty_is_forgotten() {
+        for by in ["stop", "ended", "held"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let host = host(tmp.path());
+            put(
+                &host,
+                &record("a", State::Running, None, &conversation_id()),
+            );
+            let (child, pgid) = own_group("/bin/sleep", &["60"]);
+            let mut last = note(1, Some(pgid));
+            let kind = match by {
+                "stop" => None,
+                "ended" => Some(ExitKind::Ended),
+                _ => Some(ExitKind::Held),
+            };
+            last.exit = kind.map(|kind| crate::wrapper::Exit {
+                kind,
+                status: Some(0),
+                reason: "exit status 0".to_owned(),
+                at: crate::util::now_rfc3339(),
+            });
+            crate::paths::write_json(&host.paths.note("a"), &last).unwrap();
+            host.watch_once().await;
+            host.watch_once().await;
+            assert_eq!(host.load("a").unwrap().pgid, Some(pgid), "{by}: it runs");
+            end_group(child, pgid);
+            if by == "stop" {
+                host.watch_once().await;
+                let running = host.load("a").unwrap();
+                assert_eq!(running.pgid, Some(pgid), "the session still runs");
+                host.stop_on(&Fake::default(), "a").await.unwrap();
+            } else {
+                host.watch_once().await;
+            }
+            assert_eq!(host.load("a").unwrap().pgid, None, "{by}");
+
+            // An unrelated group gets the number.
+            let (unrelated, reused) = own_group("/bin/sleep", &["60"]);
+            last.pgid = Some(reused);
+            crate::paths::write_json(&host.paths.note("a"), &last).unwrap();
+            let begun = Instant::now();
+            let resumed = host.resume_on(&Fake::default(), "a", None, None).await;
+            let took = begun.elapsed();
+            end_group(unrelated, reused);
+            assert_eq!(resumed.unwrap().launches, 2, "{by}");
+            assert!(took < crate::restore::GROUP_WAIT, "{by}: waited {took:?}");
         }
     }
 
@@ -1853,9 +1960,7 @@ mod tests {
             }
             resumed.unwrap();
             let reason = stopped.unwrap().reason.unwrap();
-            let launch = std::fs::read_to_string(host.paths.launch("a")).unwrap();
-            let launch: LaunchFile = serde_json::from_str(&launch).unwrap();
-            let shown = launch.preface.unwrap_or_default();
+            let shown = preface(&host, "a");
             for text in [&reason, &shown] {
                 assert_eq!(text.contains("couldn't check"), runs, "{text}");
                 assert!(!text.contains(&pgid.to_string()), "{text}");

@@ -275,7 +275,7 @@ impl Client {
         for record in &mut records {
             record.progress = self.progress(record);
         }
-        Ok(records)
+        Ok(records.into_iter().map(crate::restore::shown).collect())
     }
 
     fn progress(&self, record: &Record) -> Option<String> {

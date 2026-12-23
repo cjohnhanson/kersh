@@ -6,6 +6,7 @@
 
 mod support;
 
+use std::io::BufRead as _;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -475,7 +476,7 @@ fn an_interactive_session_held_after_a_failure_resumes() {
     let env = Env::new();
     let id = env.start(&["--harness", "claude-code"], "exit3");
     env.wait(&id, "held", |r| {
-        r["state"] == "held" && r["wrapper_pid"].is_i64() && r["pgid"].is_i64()
+        r["state"] == "held" && r["wrapper_pid"].is_i64()
     });
     let output = env.kersh(&["resume", &id]);
     assert!(output.status.success(), "{}", stderr(&output));
@@ -495,6 +496,11 @@ fn edit_while_down(env: &Env, id: &str, edit: impl Fn(&mut Value)) {
         assert!(Instant::now() < deadline, "the wrapper outlived its pane");
         std::thread::sleep(Duration::from_millis(50));
     }
+    edit_files(env, id, edit);
+}
+
+/// Edit the record and the note of a session that no process serves now.
+fn edit_files(env: &Env, id: &str, edit: impl Fn(&mut Value)) {
     for file in ["record.json", "note.json"] {
         let path = env.state().join("sessions").join(id).join(file);
         let mut value: Value =
@@ -513,7 +519,7 @@ fn a_session_held_over_a_reboot_does_not_claim_a_group_with_its_old_number() {
     let env = Env::new();
     let id = env.start(&["--harness", "claude-code"], "exit3");
     env.wait(&id, "held", |r| {
-        r["state"] == "held" && r["wrapper_pid"].is_i64() && r["pgid"].is_i64()
+        r["state"] == "held" && r["wrapper_pid"].is_i64()
     });
     let mut unrelated = std::process::Command::new("/bin/sleep")
         .arg("120")
@@ -538,6 +544,114 @@ fn a_session_held_over_a_reboot_does_not_claim_a_group_with_its_old_number() {
     unrelated.wait().unwrap();
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(untouched, "the unrelated process ended");
+}
+
+/// After a reboot no output names the group of the old session, although
+/// a group with its number runs: not for a record of this kersh, nor for
+/// one whose texts an earlier kersh wrote with the number in them.
+#[test]
+fn after_a_reboot_no_output_names_the_old_group() {
+    use std::os::unix::process::CommandExt as _;
+    let env = Env::new();
+    let id = env.start(&["--harness", "claude-code"], "exit3");
+    env.wait(&id, "held", |r| {
+        r["state"] == "held" && r["wrapper_pid"].is_i64()
+    });
+    let mut unrelated = std::process::Command::new("/bin/sleep")
+        .arg("120")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let group = unrelated.id();
+    let old = format!(
+        "a process from the old session may still be running (process group {group}); \
+         RET is refused until it ends"
+    );
+    edit_while_down(&env, &id, |value| {
+        value["boot_id"] = "earlier".into();
+        value["pgid"] = group.into();
+        if value.get("reason").is_some() {
+            value["reason"] = old.clone().into();
+            value["restores"] = serde_json::json!([{
+                "at": "2026-12-01T00:00:00Z", "after": "a reboot", "outcome": "held",
+                "build_change": null,
+                "line": format!("held at 2026-12-01T00:00:00Z after a reboot: {old}")
+            }]);
+        }
+    });
+    let named = |what: &str, text: &str| {
+        assert!(!text.contains(&format!("group {group}")), "{what}: {text}");
+        assert!(!text.contains("kill --"), "{what}: {text}");
+    };
+    let ps = |what: &str| {
+        for args in [&["ps", id.as_str()][..], &["ps", id.as_str(), "--json"]] {
+            let output = env.kersh(args);
+            assert!(output.status.success(), "{}", stderr(&output));
+            named(what, &String::from_utf8(output.stdout).unwrap());
+        }
+    };
+    // `ps` reads the files without a host.
+    ps("as written");
+    assert_eq!(
+        env.record(&id)["reason"],
+        "a process from the old session was still running"
+    );
+    env.start_host();
+    let held = env.wait_restored(&id, 2, "held");
+    ps("held");
+    assert_eq!(
+        held["reason"],
+        "a process from the old session was still running"
+    );
+    let screen = env.wait_screen_flat(&id, "was still running");
+    named("screen", &screen);
+    assert!(!screen.contains("RET is refused"), "{screen}");
+
+    assert!(env.kersh(&["stop", &id]).status.success());
+    env.stop_host();
+    edit_files(&env, &id, |value| {
+        value["boot_id"] = "earlier".into();
+        value["pgid"] = group.into();
+        value["reason"] = format!(
+            "stopped; a process of it still runs in process group {group}: kill -- -{group}"
+        )
+        .into();
+    });
+    env.start_host();
+    ps("ended");
+    assert_eq!(env.record(&id)["reason"], "stopped");
+    let output = env.kersh(&["stop", &id]);
+    assert_eq!(stderr(&output), "");
+    unrelated.kill().unwrap();
+    unrelated.wait().unwrap();
+}
+
+/// A session held with no boot id for its old group says at RET that the
+/// check did not run. The held pane, which runs nothing, does not.
+#[test]
+fn a_return_that_could_not_check_the_old_group_says_so() {
+    use std::os::unix::process::CommandExt as _;
+    let env = Env::new();
+    let id = env.start(&["--harness", "claude-code"], "notranscript");
+    env.running_with_pid(&id);
+    let mut unrelated = std::process::Command::new("/bin/sleep")
+        .arg("120")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    edit_while_down(&env, &id, |value| {
+        value["boot_id"] = Value::Null;
+        value["pgid"] = unrelated.id().into();
+    });
+    env.start_host();
+    env.wait_restored(&id, 1, "held");
+    let screen = env.wait_screen(&id, "RET runs the first prompt again");
+    assert!(!screen.contains("couldn't check"), "{screen}");
+    env.wait(&id, "the new note", |r| r["wrapper_pid"].is_i64());
+    env.type_into(&id, "\r");
+    env.wait_screen(&id, "couldn't check whether a process of the old session");
+    unrelated.kill().unwrap();
+    unrelated.wait().unwrap();
 }
 
 /// Without a boot id a restore cannot tell whose the old group is, so it
@@ -738,6 +852,32 @@ fn a_stop_names_a_surviving_process_group_and_attach_explains_an_ended_session()
     );
     assert!(reason.ends_with(&format!("kill -- -{pgid}")), "{reason}");
     assert!(alive(survivor), "kersh killed a process it did not start");
+    // The number is in the record's own field only, and each answer that
+    // carries the record adds it.
+    let stored =
+        std::fs::read_to_string(env.state().join("sessions").join(&id).join("record.json"))
+            .unwrap();
+    let stored: Value = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored["reason"], "stopped; a process of it still runs");
+    assert_eq!(stored["pgid"].as_i64(), Some(pgid));
+    assert_eq!(env.record(&id)["reason"], reason);
+    let mut follow = env
+        .command(&["ps", "--follow", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(follow.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    follow.kill().unwrap();
+    follow.wait().unwrap();
+    let followed: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(followed["reason"], reason);
+    let output = env.kersh(&["restart", "--mux", "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(reason), "{text}");
 
     let output = env.kersh(&["resume", &id]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));

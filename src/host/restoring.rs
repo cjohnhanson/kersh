@@ -337,6 +337,16 @@ pub(super) async fn unchecked_group_runs(record: &Record) -> bool {
     }
 }
 
+/// Whether the record of a session whose harness has ended names a
+/// process group with no process left. A running one may still start its
+/// harness's group.
+pub(super) fn group_emptied(record: &Record) -> bool {
+    matches!(record.state, State::Held | State::Ended)
+        && record
+            .pgid
+            .is_some_and(|pgid| !crate::restore::group_alive(pgid))
+}
+
 /// Whether process group `pgid` empties within
 /// [`crate::restore::GROUP_WAIT`].
 pub(super) async fn group_empties(pgid: i32) -> bool {
@@ -380,8 +390,7 @@ impl Host {
             return true;
         }
         if crate::restore::from_this_boot(record).is_some() {
-            record.pgid = None;
-            record.pgid_launch = None;
+            crate::restore::forget_group(record);
         }
         false
     }
@@ -467,6 +476,7 @@ impl Host {
                 }
                 // A held pane comes back held, so a failure waiting for a
                 // person survives the server too.
+                crate::restore::settle_reason(&mut record);
                 let why = record.reason.clone().unwrap_or_else(|| "held".to_owned());
                 let ret = record.held_run;
                 let message = hold_message(&record, &why, ret, &self.entry);
@@ -518,11 +528,7 @@ impl Host {
             return hold(format!("its harness does not run: {error}"));
         }
         if old_alive {
-            return hold(format!(
-                "a process from the old session may still be running (process group {}); \
-                 RET is refused until it ends",
-                record.pgid.unwrap_or_default()
-            ));
+            return hold(crate::restore::OLD_RUNS.to_owned());
         }
         if !interactive {
             return hold("a headless run is not resumed by itself".to_owned());
