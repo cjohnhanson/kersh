@@ -490,6 +490,14 @@ impl Client {
     /// Hand this terminal to the session until `C-]`. `kersh attach`.
     pub fn attach(&self, id: &str) -> Result<(), SessionError> {
         let record = self.record(id)?;
+        // An ended or lost session has no pane: say so and what brings it
+        // back, rather than the session server's own error.
+        if matches!(record.state, State::Ended | State::Lost) {
+            return Err(SessionError::failed(format!(
+                "session {id} is {} and has no terminal to attach to; `kersh resume {id}` brings it back",
+                record.state
+            )));
+        }
         let result =
             crate::mux::attach(&self.paths, &record.rmux_session).map_err(SessionError::failed);
         // A detach is one of the times the screen is captured, for a
