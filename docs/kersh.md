@@ -84,7 +84,7 @@ kersh stop "$KERSH_SESSION"
 
 ### Controlling a session
 
-`running` means executing or awaiting restore after `SIGTERM`, `SIGHUP` or terminal hang-up. Exit `0` or `stop` sets `ended` and closes either mode's pane. For interactive sessions, `kersh stop` can take several seconds while the harness exits. If a child process started by the harness ignores the hang-up and outlives it, `kersh stop` leaves the child running and prints its process group with a command to end it. After other exits or headless interrupts, the pane stays open with state `held` for manual action or `resume`. Disappearance without an exit note means `lost`.
+`running` means executing or awaiting restore after `SIGTERM`, `SIGHUP` or terminal hang-up. Exit `0` or `stop` sets `ended` and closes either mode's pane. For interactive sessions, `kersh stop` waits while the harness exits and can take longer if a process in the harness's process group ignores the hang-up, because kersh gives the group a limited time to empty. When that time expires, kersh succeeds and leaves any remaining process running without ending it. Plain `kersh stop` prints the session id on standard output and, only when a process remains, reports its process group and a command to end it on standard error, or in the record's `reason` with `--json`. After other exits or headless interrupts, the pane stays open with state `held` for manual action or `resume`. Disappearance without an exit note means `lost`.
 
 With `ps --state held` you filter records; `--follow` prints records then changes until interrupted. Empty results exit `0`:
 

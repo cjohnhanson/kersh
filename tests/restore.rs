@@ -706,6 +706,65 @@ fn a_stop_with_a_slow_harness_leaves_and_names_its_child() {
     assert!(!alive(harness), "the harness outlived the stop");
 }
 
+/// Without `--json` a stop that leaves a process says so on standard
+/// error. A later stop says it again only while it is still true.
+#[test]
+fn a_plain_stop_prints_how_to_end_what_it_left() {
+    let env = Env::new();
+    let id = env.start(&["--harness", "claude-code"], "survivor");
+    let before = env.running_with_pid(&id);
+    let survivor = env.survivor(&id);
+    let pgid = before["pgid"].as_i64().unwrap();
+    let stop = |args: &[&str]| {
+        let output = env.kersh(&[&["stop", id.as_str()], args].concat());
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        if args.is_empty() {
+            assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{id}\n"));
+        }
+        stderr(&output)
+    };
+    let said = format!(
+        "kersh: session {id} stopped; a process of it still runs in process group {pgid}: \
+         kill -- -{pgid}\n"
+    );
+    assert_eq!(stop(&[]), said);
+    assert_eq!(stop(&[]), said);
+    assert_eq!(stop(&["--json"]), "");
+
+    // A stop takes the boot id from the wrapper's note, so both name it.
+    let dir = env.state().join("sessions").join(&id);
+    let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap();
+    let kept = [
+        ("record.json", read("record.json")),
+        ("note.json", read("note.json")),
+    ];
+    let restore = || {
+        for (file, text) in &kept {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+    };
+    for (key, value, files) in [
+        ("reason", "exit status 0", &kept[..1]),
+        ("boot_id", "another-boot", &kept[..]),
+    ] {
+        for (file, text) in files {
+            let mut edited: Value = serde_json::from_str(text).unwrap();
+            edited[key] = value.into();
+            std::fs::write(dir.join(file), edited.to_string()).unwrap();
+        }
+        assert_eq!(stop(&[]), "", "{key}");
+        restore();
+    }
+    assert_eq!(stop(&[]), said, "as it was before the edits");
+    support::kill(survivor, "KILL");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while alive(survivor) {
+        assert!(Instant::now() < deadline, "the survivor stays");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(stop(&[]), "", "the group has ended");
+}
+
 /// A clean stop says only that it stopped.
 #[test]
 fn a_clean_stop_says_stopped() {

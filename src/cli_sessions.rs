@@ -256,6 +256,18 @@ fn print_record(record: &Record, json: bool) {
     }
 }
 
+/// The reason of a stopped session that left a process, while a process
+/// with its group's number still runs on this boot. A session that was
+/// already ended keeps the reason of its end, so it is checked again.
+fn left_running(record: &Record) -> Option<&str> {
+    let reason = record.reason.as_deref()?;
+    let this_boot = record.boot_id.is_none() || record.boot_id == crate::service::boot_id();
+    (reason.starts_with("stopped; ")
+        && this_boot
+        && record.pgid.is_some_and(crate::restore::group_alive))
+    .then_some(reason)
+}
+
 /// One `ps` table row.
 fn row(record: &Record) -> String {
     let who = record
@@ -301,6 +313,9 @@ pub fn dispatch(command: SessionCmd) -> ExitCode {
         SessionCmd::Stop { id, json } => match client().stop(&id) {
             Ok(record) => {
                 print_record(&record, json);
+                if let Some(reason) = left_running(&record).filter(|_| !json) {
+                    eprintln!("kersh: session {id} {reason}");
+                }
                 ExitCode::SUCCESS
             }
             Err(error) => report(&error),
