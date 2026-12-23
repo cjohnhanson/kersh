@@ -113,12 +113,18 @@ impl SendBody {
     }
 
     /// The text as pasted: without the bracketed-paste sequences, so the
-    /// paste ends only where kersh ends it.
+    /// paste ends only where kersh ends it. The removal repeats until none
+    /// is left, because removing one can join its neighbours into another.
     #[must_use]
     pub fn paste(&self) -> String {
-        self.text
-            .replace("\u{1b}[201~", "")
-            .replace("\u{1b}[200~", "")
+        let mut text = self.text.clone();
+        loop {
+            let next = text.replace("\u{1b}[201~", "").replace("\u{1b}[200~", "");
+            if next == text {
+                return text;
+            }
+            text = next;
+        }
     }
 }
 
@@ -167,6 +173,25 @@ pub fn check_schema(
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_leaves_no_bracketed_paste_sequence_even_when_removal_joins_one() {
+        for text in [
+            "a\u{1b}[20\u{1b}[201~1~b",
+            "a\u{1b}[201\u{1b}[200~~b",
+            "a\u{1b}[2\u{1b}[20\u{1b}[201~1~01~b",
+        ] {
+            let body = SendBody {
+                text: text.to_owned(),
+                ..SendBody::default()
+            };
+            let pasted = body.paste();
+            assert!(
+                !pasted.contains("\u{1b}[201~") && !pasted.contains("\u{1b}[200~"),
+                "{text:?} pasted as {pasted:?}"
+            );
+        }
+    }
 
     #[test]
     fn another_schema_is_refused_naming_both_versions() {
