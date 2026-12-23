@@ -1481,9 +1481,26 @@ fn agy_reads_its_prompt_on_stdin_and_its_id_comes_from_the_stream_or_its_open_da
 #[test]
 fn a_headless_agy_resume_names_the_conversation_and_sends_the_new_prompt_on_stdin() {
     let env = Env::new();
-    let id = env.start(&["--harness", "agy", "--mode", "headless"], "first");
+    let rules = env.work().join("rules.md");
+    std::fs::write(&rules, "Follow the house rules.\n").unwrap();
+    let id = env.start(
+        &[
+            "--harness",
+            "agy",
+            "--mode",
+            "headless",
+            "--instructions-file",
+            rules.to_str().unwrap(),
+        ],
+        "first",
+    );
     let record = env.wait_state(&id, "ended");
     let conversation = record["conversation"]["id"].as_str().unwrap().to_owned();
+    let first: Value = serde_json::from_str(env.fake_log(&id, ".stdin").trim_end()).unwrap();
+    assert_eq!(
+        first["message"]["content"], "Follow the house rules.\n\nfirst",
+        "a new conversation gets the instructions before its first prompt"
+    );
 
     let output = env.kersh_in(&["resume", &id, "--prompt-file", "-"], "second");
     assert!(output.status.success(), "{}", stderr(&output));
@@ -1510,7 +1527,7 @@ fn a_headless_agy_resume_names_the_conversation_and_sends_the_new_prompt_on_stdi
     assert_eq!(
         stdin,
         serde_json::json!({"event": "user", "message": {"content": "second"}}),
-        "a resume sends the new prompt alone"
+        "a resume sends the new prompt alone, without the instructions again"
     );
 }
 
