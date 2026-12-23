@@ -230,7 +230,12 @@ fn fold_note(current: &mut Record, note: Note) {
     current.wrapper_pid = Some(note.wrapper_pid);
     current.harness_pid = note.harness_pid;
     // A held pane runs no harness; the old group stays recorded, with
-    // the launch that reported it, until it is seen empty.
+    // the launch that reported it, until it is seen empty. The record's
+    // boot id is its group's, so a note from another boot drops the group.
+    if note.boot_id.is_some() && note.boot_id != current.boot_id {
+        current.pgid = None;
+        current.pgid_launch = None;
+    }
     if note.pgid.is_some() {
         current.pgid = note.pgid;
         current.pgid_launch = Some(note.launch);
@@ -786,13 +791,20 @@ impl Host {
     /// Kill the record's pane, if it exists, and wait for its wrapper. A
     /// session server that cannot answer is an error: the harness may
     /// still run. The watcher may not have folded the wrapper's note yet,
-    /// so it is read here twice: first for the wrapper to wait for, then
-    /// for what the wrapper reported by its exit.
+    /// so it is read here: before the kill for the wrapper to hang up,
+    /// then until it names no wrapper that was not waited for.
     async fn end_pane(&self, mux: &impl Sessions, record: &mut Record) -> Result<(), SessionError> {
         self.fold_pids(record);
         self.kill_pane(mux, record).await?;
-        self.fold_pids(record);
-        Ok(())
+        let mut waited = None;
+        loop {
+            self.fold_pids(record);
+            if record.wrapper_pid == waited {
+                return Ok(());
+            }
+            waited = record.wrapper_pid;
+            wait_for_exit(waited).await;
+        }
     }
 
     async fn kill_pane(&self, mux: &impl Sessions, record: &Record) -> Result<(), SessionError> {
@@ -835,7 +847,6 @@ impl Host {
                 return Err(unconfirmed(&error));
             }
         }
-        wait_for_exit(record.wrapper_pid).await;
         Ok(())
     }
 
@@ -867,11 +878,13 @@ impl Host {
                 Some(pgid) if !restoring::group_empties(pgid).await => Some(pgid),
                 _ => None,
             };
+            let unchecked = restoring::unchecked_group_runs(&record).await;
             record.state = State::Ended;
             record.reason = Some(match survivors {
                 Some(pgid) => format!(
                     "stopped; a process of it still runs in process group {pgid}: kill -- -{pgid}"
                 ),
+                None if unchecked => crate::restore::STOP_UNCHECKED.to_owned(),
                 None => "stopped".to_owned(),
             });
             record.ended_at = Some(crate::util::now_rfc3339());
@@ -1743,6 +1756,111 @@ mod tests {
         end_group(child, pgid);
         let reason = stopped.unwrap().reason.unwrap();
         assert!(reason.ends_with(&format!("kill -- -{pgid}")), "{reason}");
+    }
+
+    /// The wrapper writes its first note only as the pane is killed, and
+    /// the group as its last act: a restart waits for that wrapper too.
+    #[tokio::test]
+    async fn a_restart_waits_for_a_wrapper_first_named_as_the_pane_is_killed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host(tmp.path());
+        let (child, pgid) = own_group("/bin/sleep", &["60"]);
+        put(
+            &host,
+            &record("a", State::Running, None, &conversation_id()),
+        );
+        let path = host.paths.note("a");
+        let last = tmp.path().join("last.json");
+        let (mut wrapper, wrapper_pid) = own_group(
+            "/bin/sh",
+            &[
+                "-c",
+                r#"until [ -f "$1" ]; do sleep 0.02; done; sleep 0.5; exec mv "$2" "$1""#,
+                "wrapper",
+                path.to_str().unwrap(),
+                last.to_str().unwrap(),
+            ],
+        );
+        let reaper = std::thread::spawn(move || wrapper.wait());
+        let by_wrapper = |pgid| Note {
+            wrapper_pid,
+            ..note(1, pgid)
+        };
+        crate::paths::write_json(&last, &by_wrapper(Some(pgid))).unwrap();
+        let fake = Fake {
+            note_on_kill: Some((path, by_wrapper(None))),
+            ..Fake::default()
+        };
+        let restarted = host.restart_on(&fake, "a").await;
+        let _ = reaper.join();
+        end_group(child, pgid);
+        assert!(
+            fake.created.lock().unwrap().is_empty(),
+            "a second launch while the first one ends"
+        );
+        let error = restarted.unwrap_err();
+        assert!(
+            error.to_string().contains(&format!("kill -- -{pgid}")),
+            "{error}"
+        );
+    }
+
+    /// A group number means nothing on another boot: a process that has it
+    /// now is not the session's, whatever a later note says of this boot.
+    #[tokio::test]
+    async fn a_group_from_another_or_an_unknown_boot_is_never_named() {
+        for (boot, noted) in [(Some("earlier"), true), (None, true), (None, false)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let host = host(tmp.path());
+            let (unrelated, pgid) = own_group("/bin/sleep", &["60"]);
+            let mut held = record("a", State::Held, None, &conversation_id());
+            held.launches = 2;
+            held.pgid = Some(pgid);
+            held.pgid_launch = Some(1);
+            held.boot_id = boot.map(str::to_owned);
+            put(&host, &held);
+            if noted {
+                crate::paths::write_json(&host.paths.note("a"), &note(2, None)).unwrap();
+            }
+            let resumed = host.resume_on(&Fake::default(), "a", None, None).await;
+            end_group(unrelated, pgid);
+            let resumed = resumed.unwrap_or_else(|error| panic!("{boot:?} {noted}: {error}"));
+            assert_eq!((resumed.launches, resumed.pgid), (3, None));
+        }
+    }
+
+    /// Without a boot id nothing ties a group to the session. While a
+    /// group with its number runs, a stop and a resume say that the check
+    /// did not run, and give no number; with none, there is nothing to say.
+    #[tokio::test]
+    async fn a_group_check_that_could_not_run_is_said() {
+        for runs in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let host = host(tmp.path());
+            let (child, pgid) = own_group("/bin/sleep", &["60"]);
+            let mut child = Some(child);
+            if !runs {
+                end_group(child.take().unwrap(), pgid);
+            }
+            let mut held = record("a", State::Held, None, &conversation_id());
+            held.pgid = Some(pgid);
+            held.pgid_launch = Some(held.launches);
+            put(&host, &held);
+            let stopped = host.stop_on(&Fake::default(), "a").await;
+            let resumed = host.resume_on(&Fake::default(), "a", None, None).await;
+            if let Some(child) = child {
+                end_group(child, pgid);
+            }
+            resumed.unwrap();
+            let reason = stopped.unwrap().reason.unwrap();
+            let launch = std::fs::read_to_string(host.paths.launch("a")).unwrap();
+            let launch: LaunchFile = serde_json::from_str(&launch).unwrap();
+            let shown = launch.preface.unwrap_or_default();
+            for text in [&reason, &shown] {
+                assert_eq!(text.contains("couldn't check"), runs, "{text}");
+                assert!(!text.contains(&pgid.to_string()), "{text}");
+            }
+        }
     }
 
     /// A group an earlier launch reported is not the stopped launch's, so

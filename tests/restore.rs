@@ -484,6 +484,79 @@ fn an_interactive_session_held_after_a_failure_resumes() {
     assert_eq!(env.launches(&id).len(), 2);
 }
 
+/// Stop the host, kill the session server, and once the session's wrapper
+/// has written its last note and gone, edit the record and the note.
+fn edit_while_down(env: &Env, id: &str, edit: impl Fn(&mut Value)) {
+    env.stop_host();
+    let wrapper = i32::try_from(env.record(id)["wrapper_pid"].as_i64().unwrap()).unwrap();
+    env.kill_mux_hard();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while alive(wrapper) {
+        assert!(Instant::now() < deadline, "the wrapper outlived its pane");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for file in ["record.json", "note.json"] {
+        let path = env.state().join("sessions").join(id).join(file);
+        let mut value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        edit(&mut value);
+        std::fs::write(&path, value.to_string()).unwrap();
+    }
+}
+
+/// After a reboot, an unrelated process group can have the number of the
+/// held session's old one. The test writes another boot's id and the
+/// number of a group of its own into the session's files.
+#[test]
+fn a_session_held_over_a_reboot_does_not_claim_a_group_with_its_old_number() {
+    use std::os::unix::process::CommandExt as _;
+    let env = Env::new();
+    let id = env.start(&["--harness", "claude-code"], "exit3");
+    env.wait(&id, "held", |r| {
+        r["state"] == "held" && r["wrapper_pid"].is_i64() && r["pgid"].is_i64()
+    });
+    let mut unrelated = std::process::Command::new("/bin/sleep")
+        .arg("120")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    edit_while_down(&env, &id, |value| {
+        value["boot_id"] = "earlier".into();
+        value["pgid"] = unrelated.id().into();
+    });
+    env.start_host();
+
+    let held = env.wait_restored(&id, 1, "held");
+    assert_eq!(held["restores"][0]["after"], "a reboot", "{held:#}");
+    // The new pane's note names this boot.
+    env.wait(&id, "the new note", |r| {
+        r["wrapper_pid"].is_i64() && r["boot_id"] != "earlier"
+    });
+    let output = env.kersh(&["resume", &id]);
+    let untouched = unrelated.try_wait().unwrap().is_none();
+    unrelated.kill().unwrap();
+    unrelated.wait().unwrap();
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(untouched, "the unrelated process ended");
+}
+
+/// Without a boot id a restore cannot tell whose the old group is, so it
+/// resumes, and says above the agent that the check did not run.
+#[test]
+fn a_restore_that_could_not_check_the_old_group_says_so() {
+    let env = Env::new();
+    let id = env.start(&["--harness", "claude-code"], "survivor");
+    env.running_with_pid(&id);
+    let survivor = env.survivor(&id);
+    edit_while_down(&env, &id, |value| value["boot_id"] = Value::Null);
+    env.start_host();
+
+    env.wait_restored(&id, 1, "running");
+    env.wait_screen(&id, "couldn't check whether a process of the old session");
+    assert!(alive(survivor), "kersh killed a process it did not start");
+    support::kill(survivor, "KILL");
+}
+
 #[test]
 fn a_restart_whose_old_group_outlives_the_wait_is_refused() {
     let env = Env::new();
@@ -743,16 +816,20 @@ fn a_plain_stop_prints_how_to_end_what_it_left() {
             std::fs::write(dir.join(file), text).unwrap();
         }
     };
-    for (key, value, files) in [
-        ("reason", "exit status 0", &kept[..1]),
-        ("boot_id", "another-boot", &kept[..]),
+    let unchecked = format!(
+        "kersh: session {id} stopped; couldn't check whether a process of the session still runs\n"
+    );
+    for (key, value, files, says) in [
+        ("reason", Some("exit status 0"), &kept[..1], ""),
+        ("boot_id", Some("another-boot"), &kept[..], ""),
+        ("boot_id", None, &kept[..], unchecked.as_str()),
     ] {
         for (file, text) in files {
             let mut edited: Value = serde_json::from_str(text).unwrap();
             edited[key] = value.into();
             std::fs::write(dir.join(file), edited.to_string()).unwrap();
         }
-        assert_eq!(stop(&[]), "", "{key}");
+        assert_eq!(stop(&[]), says, "{key} {value:?}");
         restore();
     }
     assert_eq!(stop(&[]), said, "as it was before the edits");

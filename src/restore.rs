@@ -107,12 +107,27 @@ pub fn codex_rollout_exists(env: &[(String, String)], id: &str) -> bool {
     false
 }
 
-/// Whether process group `pgid` still has a process.
+/// Whether process group `pgid` still has a process, one this user may
+/// not signal included.
 #[must_use]
 pub fn group_alive(pgid: i32) -> bool {
-    rustix::process::Pid::from_raw(pgid)
-        .is_some_and(|pid| rustix::process::test_kill_process_group(pid).is_ok())
+    rustix::process::Pid::from_raw(pgid).is_some_and(|pid| {
+        rustix::process::test_kill_process_group(pid) != Err(rustix::io::Errno::SRCH)
+    })
 }
+
+/// Whether the record's process ids are from this boot, and so can still
+/// be the session's; `None` when the record or this machine has no boot
+/// id to tell.
+#[must_use]
+pub fn from_this_boot(record: &crate::session::Record) -> Option<bool> {
+    let then = record.boot_id.as_ref()?;
+    Some(*then == crate::service::boot_id()?)
+}
+
+/// The reason of a stop that could not tell whether a process stayed.
+pub const STOP_UNCHECKED: &str =
+    "stopped; couldn't check whether a process of the session still runs";
 
 /// The time since the Unix epoch of an RFC 3339 UTC time as kersh writes
 /// it (`2026-11-24T10:20:30.500Z`).
@@ -185,6 +200,35 @@ mod tests {
 
     fn env(home: &Path) -> Vec<(String, String)> {
         vec![("HOME".to_owned(), home.display().to_string())]
+    }
+
+    /// A group of root's processes exists, but this user may not signal
+    /// it. The check sends no signal.
+    #[test]
+    fn a_group_this_user_may_not_signal_is_alive() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let output = std::process::Command::new("/bin/ps")
+            .args(["-A", "-o", "pgid=", "-o", "uid="])
+            .output()
+            .unwrap();
+        let table = String::from_utf8(output.stdout).unwrap();
+        let group = table
+            .lines()
+            .filter_map(|line| {
+                let mut columns = line.split_whitespace().map(|n| n.parse::<i32>().ok());
+                Some((columns.next()??, columns.next()??))
+            })
+            .filter(|(pgid, uid)| *pgid > 1 && *uid == 0)
+            .map(|(pgid, _)| pgid)
+            .find(|pgid| {
+                let pid = rustix::process::Pid::from_raw(*pgid).unwrap();
+                rustix::process::test_kill_process_group(pid) == Err(rustix::io::Errno::PERM)
+            })
+            .unwrap();
+        assert!(group_alive(group));
+        assert!(!group_alive(i32::MAX));
     }
 
     #[test]
