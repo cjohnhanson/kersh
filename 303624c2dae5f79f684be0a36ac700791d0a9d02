@@ -1,0 +1,5 @@
+signoff[review-code] PASS 303624c src diff vs origin/main is message/comment strings only; host.rs:704 passes resume to agy_prompt, which drops instructions on resume (harness.rs:119-126); verify green, local pre-push gate (cargo test, missouri, seam) rc=0
+
+signoff[review-tests] PASS 303624c resume test asserts first stdin "Follow the house rules.\n\nfirst" and resume stdin exactly "second"; mutant passing false for resume failed at sessions.rs:1527 (rc=101); fake_log newest-file pick cannot read the other launch stdin
+
+signoff[review-docs] PASS 303624c fail-open wording in docs/kersh.md, guard.rs, doctor.rs detail and test comment attributes the rule to agy hooks.md "Timeouts and failure behavior", which says non-zero exit fails open; consistent with RESULTS.md section 7; git grep "agy ignores" empty
