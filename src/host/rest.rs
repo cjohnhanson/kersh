@@ -448,18 +448,19 @@ async fn restart(State(host): State<Shared>, Path(id): Path<String>) -> Answer {
     ok(&write(async move { host.restart(&id).await }).await?)
 }
 
-/// Type text into a running interactive session, then Enter: `kersh
-/// send`.
+/// Type text into a running interactive session, then Enter, and press
+/// named keys: `kersh send`. An unknown key name is refused (400) before
+/// anything is typed.
 #[utoipa::path(
     post,
     path = "/v1/sessions/{id}/send",
     params(("id" = String, Path, description = "The session.")),
     request_body = SendBody,
-    responses((status = 204), (status = 404, body = SessionError), (status = 500, body = SessionError))
+    responses((status = 204), (status = 400, body = SessionError), (status = 404, body = SessionError), (status = 500, body = SessionError))
 )]
 async fn send(State(host): State<Shared>, Path(id): Path<String>, bytes: Bytes) -> Answer {
-    let SendBody { text } = required(&bytes)?;
-    write(async move { host.send(&id, &text).await }).await?;
+    let body: SendBody = required(&bytes)?;
+    write(async move { host.send(&id, &body).await }).await?;
     no_content()
 }
 

@@ -72,7 +72,9 @@ pub enum SessionCmd {
     },
     Send {
         id: String,
-        prompt_file: PathBuf,
+        prompt_file: Option<PathBuf>,
+        keys: Vec<String>,
+        no_enter: bool,
     },
     Events {
         id: String,
@@ -337,12 +339,27 @@ pub fn dispatch(command: SessionCmd) -> ExitCode {
             }
             Err(error) => report(&error),
         },
-        SessionCmd::Send { id, prompt_file } => {
-            let text = match read_prompt(&prompt_file) {
-                Ok(text) => text,
-                Err(error) => return report(&error),
+        SessionCmd::Send {
+            id,
+            prompt_file,
+            keys,
+            no_enter,
+        } => {
+            // With keys and no file, the send is the keys alone: stdin is
+            // not read, so a menu answer from a terminal does not wait.
+            let text = match prompt_file {
+                None if !keys.is_empty() => String::new(),
+                file => match read_prompt(&file.unwrap_or_else(|| PathBuf::from("-"))) {
+                    Ok(text) => text,
+                    Err(error) => return report(&error),
+                },
             };
-            match client().send(&id, text.trim_end_matches('\n')) {
+            let body = crate::proto::SendBody {
+                text: text.trim_end_matches('\n').to_owned(),
+                keys,
+                no_enter,
+            };
+            match client().send_body(&id, &body) {
                 Ok(()) => {
                     println!("sent to {id}");
                     ExitCode::SUCCESS

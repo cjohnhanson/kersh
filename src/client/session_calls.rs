@@ -448,11 +448,25 @@ impl Client {
     /// Type `text` into a running interactive session, then Enter.
     /// `kersh send`.
     pub fn send(&self, id: &str, text: &str) -> Result<(), SessionError> {
+        self.send_body(
+            id,
+            &SendBody {
+                text: text.to_owned(),
+                ..SendBody::default()
+            },
+        )
+    }
+
+    /// Paste text, press named keys, or both, as `body` says. An unknown
+    /// key name is refused before anything is typed. `kersh send --key`.
+    pub fn send_body(&self, id: &str, body: &SendBody) -> Result<(), SessionError> {
+        if let Some(key) = body.unknown_key() {
+            return Err(SessionError::usage(format!(
+                "`{key}` is not a key name; use a tmux name such as Enter, Escape, Up, Down, Tab, BSpace, C-c or y"
+            )));
+        }
         let path = format!("/v1/sessions/{}/send", segment(id)?);
-        let body = SendBody {
-            text: text.to_owned(),
-        };
-        self.call_with(Method::POST, &path, &body).map(|_| ())
+        self.call_with(Method::POST, &path, body).map(|_| ())
     }
 
     /// A headless session's events after `since`, from its events file.

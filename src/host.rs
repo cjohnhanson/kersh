@@ -91,6 +91,9 @@ struct Host {
     /// The record files the background paths last found unreadable, so
     /// each is logged once while it stays so.
     unread: std::sync::Mutex<HashSet<PathBuf>>,
+    /// One lock per session for sends, so two sends at once reach the pane
+    /// one after the other, each with its own Enter.
+    sends: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 /// Run the host until it is killed. Returns at once, successfully, when
@@ -140,6 +143,7 @@ pub fn run(paths: Paths) -> Result<(), String> {
         skew: AtomicBool::new(false),
         attempted: std::sync::Mutex::new(HashMap::new()),
         unread: std::sync::Mutex::new(HashSet::new()),
+        sends: std::sync::Mutex::new(HashMap::new()),
     });
     let result = runtime.block_on(serve(host));
     drop(lock);
@@ -1032,7 +1036,20 @@ impl Host {
         env.into_iter().collect()
     }
 
-    async fn send(&self, id: &str, text: &str) -> Result<(), SessionError> {
+    async fn send(&self, id: &str, body: &proto::SendBody) -> Result<(), SessionError> {
+        if let Some(key) = body.unknown_key() {
+            return Err(SessionError::usage(format!(
+                "`{key}` is not a key name; use a tmux name such as Enter, Escape, Up, Down, Tab, BSpace, C-c or y"
+            )));
+        }
+        let lock = self
+            .sends
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry(id.to_owned())
+            .or_default()
+            .clone();
+        let _one = lock.lock().await;
         let record = self.load(id)?;
         if record.mode != Mode::Interactive || record.state != State::Running {
             return Err(SessionError::failed(format!(
@@ -1041,15 +1058,26 @@ impl Host {
             )));
         }
         let mux = self.mux().await?;
-        mux.send_text(
-            &record.rmux_session,
-            &format!("\u{1b}[200~{text}\u{1b}[201~"),
-        )
-        .await
-        .map_err(|error| SessionError::failed(error.to_string()))?;
-        mux.send_key(&record.rmux_session, "Enter")
+        let failed = |error: crate::mux::MuxError| SessionError::failed(error.to_string());
+        if !body.text.is_empty() || body.keys.is_empty() {
+            mux.send_text(
+                &record.rmux_session,
+                &format!("\u{1b}[200~{}\u{1b}[201~", body.paste()),
+            )
             .await
-            .map_err(|error| SessionError::failed(error.to_string()))
+            .map_err(failed)?;
+            if !body.no_enter {
+                mux.send_key(&record.rmux_session, "Enter")
+                    .await
+                    .map_err(failed)?;
+            }
+        }
+        for key in &body.keys {
+            mux.send_key(&record.rmux_session, key)
+                .await
+                .map_err(failed)?;
+        }
+        Ok(())
     }
 
     async fn rm(&self, id: &str) -> Result<(), SessionError> {
@@ -1244,6 +1272,7 @@ mod tests {
             skew: AtomicBool::new(false),
             attempted: std::sync::Mutex::new(HashMap::new()),
             unread: std::sync::Mutex::new(HashSet::new()),
+            sends: std::sync::Mutex::new(HashMap::new()),
         }
     }
 

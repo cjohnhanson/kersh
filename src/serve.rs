@@ -78,7 +78,12 @@ struct ResumeArgs {
 #[serde(deny_unknown_fields)]
 struct SendArgs {
     id: String,
+    #[serde(default)]
     text: String,
+    #[serde(default)]
+    keys: Vec<String>,
+    #[serde(default)]
+    no_enter: bool,
 }
 
 #[derive(Deserialize)]
@@ -259,8 +264,22 @@ fn tools() -> Vec<Tool> {
         ),
         tool(
             "kersh_send",
-            "Type text into a running interactive session, then Enter, as `kersh send`.",
-            object(&[id(), ("text", text("The text to type."), true)]),
+            "Type text into a running interactive session, then Enter, and press named keys, as `kersh send`.",
+            object(&[
+                id(),
+                ("text", text("The text to type."), false),
+                (
+                    "keys",
+                    json!({"type": "array", "items": {"type": "string"},
+                           "description": "tmux key names pressed after the text, such as Enter, Escape, Up, Down, Tab, C-c or y."}),
+                    false,
+                ),
+                (
+                    "no_enter",
+                    json!({"type": "boolean", "description": "Type the text without the Enter after it."}),
+                    false,
+                ),
+            ]),
         ),
         tool(
             "kersh_events",
@@ -361,10 +380,18 @@ impl KershServer {
                 line(&client.restart(&id).map_err(fail)?)
             }
             "kersh_send" => {
-                let SendArgs { id, text } = args(arguments)?;
-                client
-                    .send(&id, text.trim_end_matches('\n'))
-                    .map_err(fail)?;
+                let SendArgs {
+                    id,
+                    text,
+                    keys,
+                    no_enter,
+                } = args(arguments)?;
+                let body = crate::proto::SendBody {
+                    text: text.trim_end_matches('\n').to_owned(),
+                    keys,
+                    no_enter,
+                };
+                client.send_body(&id, &body).map_err(fail)?;
                 Ok(String::new())
             }
             "kersh_events" => {
