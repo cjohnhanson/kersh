@@ -126,13 +126,29 @@ impl Client {
 
     /// Refuse a running host of another protocol schema before anything
     /// is sent to it. A schema 1 host reads JSON lines and cannot answer
-    /// HTTP, so its `host.lock` is the only place its schema shows.
+    /// HTTP, so its `host.lock` is the only place its schema shows. An
+    /// older host is to be stopped; against a newer one this build is the
+    /// one to update, because stopping the host would bring an older one
+    /// back. A held pane's RET asks through here too.
     fn same_schema_host(&self) -> Result<(), SessionError> {
         let Some(lock) = crate::host::read_lock(&self.paths) else {
             return Ok(());
         };
         if lock.schema == proto::PROTOCOL_SCHEMA {
             return Ok(());
+        }
+        if lock.newer_than_this() {
+            return Err(SessionError::failed(format!(
+                "the running host is kersh {} (pid {}) and speaks protocol schema {}, but this \
+                 kersh {} speaks schema {}; nothing was sent; update `{}` to work with the \
+                 newer host",
+                lock.version,
+                lock.pid,
+                lock.schema,
+                proto::VERSION,
+                proto::PROTOCOL_SCHEMA,
+                crate::host::this_program()
+            )));
         }
         let auto_start = Config::load(&self.paths).map_or(true, |config| config.auto_start());
         let then = if auto_start {

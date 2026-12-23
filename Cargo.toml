@@ -1,6 +1,6 @@
 [package]
 name = "kersh"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A declarative agent runner: a markdown file names a model, a skill, and a profile."
@@ -64,6 +64,8 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "io
 # and its wrapper need (setsid, kill, flock, the window size), so the
 # crate keeps `forbid(unsafe_code)`.
 rustix = { version = "1", features = ["fs", "process", "termios", "std"] }
+# Which of a host and this build is older, compared as versions.
+semver = "1"
 # Conversation ids handed to Claude Code at launch.
 uuid = { version = "1", features = ["v4"] }
 # The read tools: ripgrep as libraries, no shell and no honored config.

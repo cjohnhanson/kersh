@@ -198,20 +198,40 @@ fn host_item(paths: &Paths, config: &Config) -> DoctorItem {
             ),
         );
     };
-    let (state, detail) = if lock.version == this {
+    // An older host is to be stopped; against a newer one this build is the
+    // one to update, because stopping the host would bring an older one back.
+    let same_version = lock.version == this;
+    let schema = crate::proto::PROTOCOL_SCHEMA;
+    let (state, detail) = if same_version && lock.schema == schema {
         (
             CheckState::Ok,
             format!("pid {}, kersh {}", lock.pid, lock.version),
         )
     } else {
-        (
-            CheckState::Mismatch,
-            format!(
+        let program = crate::host::this_program();
+        let detail = match (same_version, lock.newer_than_this()) {
+            (false, false) => format!(
                 "pid {} runs kersh {} and this is kersh {this}; stop that host so one of this \
                  version starts",
                 lock.pid, lock.version
             ),
-        )
+            (false, true) => format!(
+                "pid {} runs kersh {}, newer than this kersh {this}; update `{program}`",
+                lock.pid, lock.version
+            ),
+            (true, false) => format!(
+                "pid {} runs kersh {}, the same version as this kersh, but speaks older \
+                 protocol schema {} instead of {schema}; stop that host so one of this build \
+                 starts",
+                lock.pid, lock.version, lock.schema
+            ),
+            (true, true) => format!(
+                "pid {} runs kersh {}, the same version as this kersh, but speaks newer \
+                 protocol schema {} instead of {schema}; update `{program}`",
+                lock.pid, lock.version, lock.schema
+            ),
+        };
+        (CheckState::Mismatch, detail)
     };
     DoctorItem {
         version: Some(lock.version),
