@@ -4475,7 +4475,7 @@ dependencies = [
 
 [[package]]
 name = "kersh"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "axum",
  "clap",
@@ -4500,6 +4500,7 @@ dependencies = [
  "rmux-sdk",
  "rmux-server",
  "rustix",
+ "semver",
  "serde",
  "serde_json",
  "serde_yaml_ng",
