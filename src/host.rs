@@ -818,14 +818,21 @@ impl Host {
                 let _ = rustix::process::kill_process(pid, rustix::process::Signal::HUP);
                 wait_for_exit(record.wrapper_pid).await;
             }
+            let unconfirmed = |error: &dyn std::fmt::Display| {
+                SessionError::failed(format!(
+                    "the harness may have exited; cannot confirm that session {}'s pane is \
+                     closed: {error}",
+                    record.id
+                ))
+            };
             // The pane can close by itself once its wrapper has gone.
             if let Err(error) = mux.kill(&record.rmux_session).await
                 && mux
                     .exists(&record.rmux_session)
                     .await
-                    .map_err(|error| unreachable(&error))?
+                    .map_err(|error| unconfirmed(&error))?
             {
-                return Err(unreachable(&error));
+                return Err(unconfirmed(&error));
             }
         }
         wait_for_exit(record.wrapper_pid).await;
@@ -1225,6 +1232,8 @@ mod tests {
         created: std::sync::Mutex<Vec<String>>,
         /// A note and its path, written as the pane is killed.
         note_on_kill: Option<(PathBuf, Note)>,
+        /// Fail each kill, and then say whether the pane exists.
+        exists_after_failed_kill: Option<bool>,
     }
 
     impl Fake {
@@ -1254,7 +1263,9 @@ mod tests {
         }
 
         async fn exists(&self, _name: &str) -> Result<bool, FakeError> {
-            self.check().map(|()| true)
+            self.check()?;
+            let tried = !self.killed.lock().unwrap().is_empty();
+            Ok(!tried || self.exists_after_failed_kill != Some(false))
         }
 
         async fn snapshot(&self, _name: &str) -> Result<Vec<String>, FakeError> {
@@ -1272,6 +1283,9 @@ mod tests {
         async fn kill(&self, name: &str) -> Result<(), FakeError> {
             self.check()?;
             self.killed.lock().unwrap().push(name.to_owned());
+            if self.exists_after_failed_kill.is_some() {
+                return Err(FakeError("kill refused"));
+            }
             if let Some((path, note)) = &self.note_on_kill {
                 crate::paths::write_json(path, note).unwrap();
             }
@@ -1382,6 +1396,51 @@ mod tests {
         let error = host.stop_on(&fake, "a").await.unwrap_err();
         assert!(error.to_string().contains("unreachable"), "{error}");
         assert_eq!(host.load("a").unwrap(), running);
+    }
+
+    #[tokio::test]
+    async fn a_failed_pane_kill_fails_the_stop_only_while_the_pane_exists() {
+        for exists in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let host = host(tmp.path());
+            let running = record("a", State::Running, None, &conversation_id());
+            put(&host, &running);
+            let fake = Fake {
+                exists_after_failed_kill: Some(exists),
+                ..Fake::default()
+            };
+            let stopped = host.stop_on(&fake, "a").await;
+            let after = host.load("a").unwrap();
+            if exists {
+                let error = stopped.unwrap_err().to_string();
+                assert!(error.contains("kill refused"), "{error}");
+                assert!(!error.contains("left as it was"), "{error}");
+                assert_eq!(after, running);
+            } else {
+                assert_eq!(stopped.unwrap().state, State::Ended);
+                assert_eq!(after.state, State::Ended);
+            }
+        }
+    }
+
+    /// A pid from another boot, or from one that is not known, can be any
+    /// process now, so the stop does not signal it.
+    #[tokio::test]
+    async fn a_stop_does_not_signal_a_pid_from_another_or_an_unknown_boot() {
+        for boot in [Some("another-boot"), None] {
+            let tmp = tempfile::tempdir().unwrap();
+            let host = host(tmp.path());
+            let (mut unrelated, pid) = own_group("/bin/sleep", &["60"]);
+            let mut running = record("a", State::Running, None, &conversation_id());
+            running.wrapper_pid = Some(pid);
+            running.boot_id = boot.map(str::to_owned);
+            put(&host, &running);
+            let stopped = host.stop_on(&Fake::default(), "a").await;
+            let ended = unrelated.try_wait().unwrap();
+            end_group(unrelated, pid);
+            stopped.unwrap();
+            assert_eq!(ended, None, "{boot:?}: the stop signalled the process");
+        }
     }
 
     #[test]
