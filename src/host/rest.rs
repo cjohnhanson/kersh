@@ -412,7 +412,8 @@ async fn rm_session(State(host): State<Shared>, Path(id): Path<String>) -> Answe
     responses((status = 200, body = Record), (status = 404, body = SessionError))
 )]
 async fn stop(State(host): State<Shared>, Path(id): Path<String>) -> Answer {
-    ok(&write(async move { host.stop(&id).await }).await?)
+    let stopped = write(async move { host.stop(&id).await }).await?;
+    ok(&crate::restore::shown(stopped))
 }
 
 /// Continue a held or ended session's conversation: `kersh resume --json`.
@@ -559,6 +560,7 @@ async fn changes(State(host): State<Shared>) -> Response {
         |(mut pending, mut receiver, host)| async move {
             loop {
                 if let Some(record) = pending.next() {
+                    let record = crate::restore::shown(record);
                     let mut line = serde_json::to_vec(&record).unwrap_or_default();
                     line.push(b'\n');
                     return Some((Ok::<_, Infallible>(line), (pending, receiver, host)));
@@ -589,7 +591,9 @@ async fn changes(State(host): State<Shared>) -> Response {
     responses((status = 200, body = Vec<Record>), (status = 500, body = SessionError))
 )]
 async fn restart_mux(State(host): State<Shared>) -> Answer {
-    ok(&write(async move { host.restart_mux().await }).await?)
+    let records = write(async move { host.restart_mux().await }).await?;
+    let shown: Vec<Record> = records.into_iter().map(crate::restore::shown).collect();
+    ok(&shown)
 }
 
 /// The build each harness would run: `kersh harness list --json`.

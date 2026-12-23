@@ -256,16 +256,14 @@ fn print_record(record: &Record, json: bool) {
     }
 }
 
-/// The reason of a stopped session that left a process, while a process
-/// with its group's number still runs on this boot. A session that was
-/// already ended keeps the reason of its end, so it is checked again.
+/// The reason of a stopped session that left a process, or may have. The
+/// host answers with a reason that is true now, so a stop of a session
+/// that was already ended says it only while it still holds.
 fn left_running(record: &Record) -> Option<&str> {
-    let reason = record.reason.as_deref()?;
-    let this_boot = record.boot_id.is_none() || record.boot_id == crate::service::boot_id();
-    (reason.starts_with("stopped; ")
-        && this_boot
-        && record.pgid.is_some_and(crate::restore::group_alive))
-    .then_some(reason)
+    record
+        .reason
+        .as_deref()
+        .filter(|reason| reason.starts_with("stopped; "))
 }
 
 /// One `ps` table row.
