@@ -1479,6 +1479,59 @@ fn agy_reads_its_prompt_on_stdin_and_its_id_comes_from_the_stream_or_its_open_da
 }
 
 #[test]
+fn a_headless_agy_resume_names_the_conversation_and_sends_the_new_prompt_on_stdin() {
+    let env = Env::new();
+    let rules = env.work().join("rules.md");
+    std::fs::write(&rules, "Follow the house rules.\n").unwrap();
+    let id = env.start(
+        &[
+            "--harness",
+            "agy",
+            "--mode",
+            "headless",
+            "--instructions-file",
+            rules.to_str().unwrap(),
+        ],
+        "first",
+    );
+    let record = env.wait_state(&id, "ended");
+    let conversation = record["conversation"]["id"].as_str().unwrap().to_owned();
+    let first: Value = serde_json::from_str(env.fake_log(&id, ".stdin").trim_end()).unwrap();
+    assert_eq!(
+        first["message"]["content"], "Follow the house rules.\n\nfirst",
+        "a new conversation gets the instructions before its first prompt"
+    );
+
+    let output = env.kersh_in(&["resume", &id, "--prompt-file", "-"], "second");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let record = env.wait(&id, "the second launch to end", |r| {
+        r["launches"] == 2 && r["state"] == "ended"
+    });
+    assert_eq!(record["conversation"]["id"], conversation.as_str());
+    let args = env.fake_log(&id, ".args");
+    let args: Vec<&str> = args.lines().collect();
+    assert!(
+        args.contains(&format!("--conversation={conversation}").as_str()),
+        "{args:?}"
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--input-format", "stream-json"]),
+        "{args:?}"
+    );
+    assert!(
+        !args.iter().any(|a| a.contains("second")),
+        "no prompt in argv"
+    );
+    let stdin: Value = serde_json::from_str(env.fake_log(&id, ".stdin").trim_end()).unwrap();
+    assert_eq!(
+        stdin,
+        serde_json::json!({"event": "user", "message": {"content": "second"}}),
+        "a resume sends the new prompt alone, without the instructions again"
+    );
+}
+
+#[test]
 fn ps_follow_streams_each_record_change() {
     let env = Env::new();
     let id = env.start(&["--harness", "claude-code"], "wait");

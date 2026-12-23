@@ -183,7 +183,7 @@ kersh service stop
 
 ## Governance with gaff
 
-With a `profile`, kersh runs under gaff; without one it runs ungoverned. Before starting, kersh checks that gaff knows the profile and the harness and mode run its hooks. It refuses a profiled agy start: agy ignores a hook that exits non-zero, and that exit is how gaff refuses. It also checks registration at the harness's settings location. Missing or broken gaff aborts execution. `KERSH_GAFF` selects the binary (default `gaff` on `PATH`).
+With a `profile`, kersh runs under gaff; without one it runs ungoverned. Before starting, kersh checks that gaff knows the profile and the harness and mode run its hooks. It refuses a profiled agy start: agy's hook docs say a hook that exits non-zero fails open, and that exit is how gaff refuses. It also checks registration at the harness's settings location. Missing or broken gaff aborts execution. `KERSH_GAFF` selects the binary (default `gaff` on `PATH`).
 
 Register hooks for your harness with `setup`:
 

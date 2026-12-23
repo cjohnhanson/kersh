@@ -342,8 +342,9 @@ pub fn guard_states(
                     (
                         mode,
                         CheckState::Unconfirmed,
-                        "gaff's hooks are registered, but agy ignores a hook that exits \
-                         non-zero, which is how gaff refuses; kersh refuses a profiled agy start"
+                        "gaff's hooks are registered, but agy's hook docs say a hook that \
+                         exits non-zero fails open, and gaff refuses with that exit; kersh \
+                         refuses a profiled agy start"
                             .to_owned(),
                     )
                 } else {
@@ -595,8 +596,8 @@ mod tests {
             states(Harness::Rig, false, false),
             [(Headless, Unguarded), (Interactive, Unguarded)]
         );
-        // agy ignores a hook's non-zero exit, the way gaff refuses, and no
-        // probe has shown a gaff refusal blocking an agy tool call.
+        // agy's hook docs say a hook's non-zero exit, the way gaff refuses,
+        // fails open, so kersh does not count on it blocking an agy call.
         assert_eq!(
             states(Harness::Agy, true, true),
             [(Headless, Unconfirmed), (Interactive, Unconfirmed)]

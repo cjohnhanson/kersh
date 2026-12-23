@@ -115,8 +115,8 @@ pub fn check_profile(
     }
     if harness == Harness::Agy {
         return Err(format!(
-            "gaff profile `{profile}`: agy ignores a hook that exits non-zero, which is how gaff \
-             refuses, so kersh cannot confirm that gaff guards an agy session; start it without \
+            "gaff profile `{profile}`: agy's hook docs say a hook that exits non-zero fails open, \
+             and gaff refuses with that exit, so kersh cannot confirm that gaff guards an agy session; start it without \
              a profile"
         ));
     }
