@@ -1,0 +1,7 @@
+signoff[review-code] PASS d2a650c read resolve, session_env, relaunch_env, host.start, rest start_session, serve start tool, TUI start_request; request env layers over both runtimes and is checked by check_env_key in resolve and again in host.start on every path (REST, MCP, /v1/launches); no reach crosses a module boundary; minor: parse_env duplicates parse_labels with a different idiom
+
+signoff[review-tests] PASS d2a650c red on main confirmed (unexpected argument '--env'; rest.rs:237 unknown field env); extend, precedence, split_once, no-= refusal and MCP property each killed by a named test; resolve's own check is an equivalent mutant behind the host check; minor: no test resumes or restores with request env, no MCP end-to-end env test
+
+signoff[review-docs] PASS d2a650c swept README, AGENTS.md, docs/kersh.md, help snapshot, error text and doc comments; docs/kersh.md:77 matches the code; minor: README.md:126 and AGENTS.md:79 say no variables come from the caller; the reserved-name error says "a runtime may not set" and names --env to REST and MCP callers
+
+signoff[review-usability] PASS d2a650c read-only per brief, no binary run; help snapshot lists --env KEY=VALUE as repeatable; no-= pair refused with exit 2 and "use --env KEY=VALUE"; reserved names give exit 2 or 400 usage naming the variable; minor: the REST/MCP refusal names the CLI flag --env, not the env field
