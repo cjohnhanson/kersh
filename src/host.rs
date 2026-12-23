@@ -770,8 +770,17 @@ impl Host {
 
     /// Kill the record's pane, if it exists, and wait for its wrapper. A
     /// session server that cannot answer is an error: the harness may
-    /// still run.
-    async fn end_pane(&self, mux: &impl Sessions, record: &Record) -> Result<(), SessionError> {
+    /// still run. The watcher may not have folded the wrapper's note yet,
+    /// so it is read here twice: first for the wrapper to wait for, then
+    /// for what the wrapper reported by its exit.
+    async fn end_pane(&self, mux: &impl Sessions, record: &mut Record) -> Result<(), SessionError> {
+        self.fold_pids(record);
+        self.kill_pane(mux, record).await?;
+        self.fold_pids(record);
+        Ok(())
+    }
+
+    async fn kill_pane(&self, mux: &impl Sessions, record: &Record) -> Result<(), SessionError> {
         let unreachable = |error: &dyn std::fmt::Display| {
             SessionError::failed(format!(
                 "cannot end session {}'s pane, so it is left as it was: {error}",
@@ -813,14 +822,9 @@ impl Host {
     async fn stop_on(&self, mux: &impl Sessions, id: &str) -> Result<Record, SessionError> {
         let _guard = self.writer.lock().await;
         let mut record = self.load(id)?;
-        // The watcher may not have folded the wrapper's note yet. The
-        // first read gives the wrapper to wait for, the second what it
-        // reported by its exit.
-        self.fold_pids(&mut record);
         // A clean stop is one of the times the screen is captured.
         self.capture_one(mux, &record).await;
-        self.end_pane(mux, &record).await?;
-        self.fold_pids(&mut record);
+        self.end_pane(mux, &mut record).await?;
         if matches!(record.state, State::Running | State::Held | State::Lost) {
             // A child that ignores the hang-up outlives the pane. kersh
             // kills no process it did not start; the stop says which group
@@ -906,6 +910,9 @@ impl Host {
     ) -> Result<Record, SessionError> {
         let _guard = self.writer.lock().await;
         let mut record = self.load(id)?;
+        // The checks below need the session's own pids, which the watcher
+        // may not have folded yet.
+        self.fold_pids(&mut record);
         // The state is read under the lock, so a session cannot move into
         // or out of running between the check and the launch.
         if kind == Relaunch::Resume && record.state == State::Running {
@@ -935,14 +942,13 @@ impl Host {
         // stays on a refusal. The current launch's group (a running
         // harness, or a wrapper that held its own pane) empties once its
         // pane ends.
-        let current = restoring::current_group(&record);
         if let Some(pgid) = restoring::old_group(&record)
             && crate::restore::group_alive(pgid)
         {
             return Err(restoring::old_group_runs(pgid));
         }
-        self.end_pane(mux, &record).await?;
-        if let Some(pgid) = current
+        self.end_pane(mux, &mut record).await?;
+        if let Some(pgid) = restoring::current_group(&record)
             && !restoring::group_empties(pgid).await
         {
             return Err(restoring::group_outlives_pane(id, pgid));
@@ -1648,6 +1654,72 @@ mod tests {
         assert_eq!(stopped.reason.as_deref(), Some("stopped"));
         assert_eq!(stopped.pgid, None);
         assert!(took < crate::restore::GROUP_WAIT, "waited {took:?}");
+    }
+
+    /// No watcher runs in this test, so the relaunch itself must read
+    /// which group its launch left, before the pane ends or while it does.
+    #[tokio::test]
+    async fn a_relaunch_before_the_first_poll_is_refused_beside_a_surviving_child() {
+        for (state, while_ending) in [
+            (State::Running, false),
+            (State::Running, true),
+            (State::Held, false),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let host = host(tmp.path());
+            let (child, pgid) = own_group("/bin/sleep", &["60"]);
+            put(&host, &record("a", state, None, &conversation_id()));
+            let path = host.paths.note("a");
+            let reported = note(1, Some(pgid));
+            let mut fake = Fake::default();
+            if while_ending {
+                crate::paths::write_json(&path, &note(1, None)).unwrap();
+                fake.note_on_kill = Some((path, reported));
+            } else {
+                crate::paths::write_json(&path, &reported).unwrap();
+            }
+            let result = if state == State::Running {
+                host.restart_on(&fake, "a").await
+            } else {
+                host.resume_on(&fake, "a", None, None).await
+            };
+            end_group(child, pgid);
+            assert!(
+                fake.created.lock().unwrap().is_empty(),
+                "{state} {while_ending}: a second launch beside the child"
+            );
+            let error = result.unwrap_err();
+            assert!(
+                error.to_string().contains(&format!("kill -- -{pgid}")),
+                "{error}"
+            );
+        }
+    }
+
+    /// The session's own harness runs its conversation; before the first
+    /// poll only the note says that the process is its own.
+    #[tokio::test]
+    async fn a_restart_before_the_first_poll_knows_its_own_harness() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host(tmp.path());
+        let script = tmp.path().join("claude");
+        std::fs::write(&script, "while :; do sleep 1; done\n").unwrap();
+        let conversation = conversation_id();
+        let (child, pgid) = own_group(
+            "/bin/sh",
+            &[script.to_str().unwrap(), "--session-id", &conversation],
+        );
+        let mut running = record("a", State::Running, None, &conversation);
+        running.boot_id = crate::service::boot_id();
+        put(&host, &running);
+        crate::paths::write_json(&host.paths.note("a"), &note(1, Some(pgid))).unwrap();
+        let fake = Fake::default();
+        let result = host.restart_on(&fake, "a").await;
+        end_group(child, pgid);
+        // The fake pane ends no process, so the harness outlives it.
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("pane ended"), "{error}");
+        assert_eq!(*fake.killed.lock().unwrap(), ["kersh-a"]);
     }
 
     #[test]
