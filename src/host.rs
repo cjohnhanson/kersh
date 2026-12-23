@@ -797,6 +797,14 @@ impl Host {
         Ok(())
     }
 
+    /// Fold the pids and the process group of the current launch's note
+    /// into `record`, and leave its exit: a stop gives its own reason.
+    fn fold_pids(&self, record: &mut Record) {
+        if let Some(note) = read_note(&self.paths, &record.id) {
+            fold_note(record, Note { exit: None, ..note });
+        }
+    }
+
     async fn stop(&self, id: &str) -> Result<Record, SessionError> {
         let mux = self.mux().await?;
         self.stop_on(&mux, id).await
@@ -805,9 +813,14 @@ impl Host {
     async fn stop_on(&self, mux: &impl Sessions, id: &str) -> Result<Record, SessionError> {
         let _guard = self.writer.lock().await;
         let mut record = self.load(id)?;
+        // The watcher may not have folded the wrapper's note yet. The
+        // first read gives the wrapper to wait for, the second what it
+        // reported by its exit.
+        self.fold_pids(&mut record);
         // A clean stop is one of the times the screen is captured.
         self.capture_one(mux, &record).await;
         self.end_pane(mux, &record).await?;
+        self.fold_pids(&mut record);
         if matches!(record.state, State::Running | State::Held | State::Lost) {
             // A child that ignores the hang-up outlives the pane. kersh
             // kills no process it did not start; the stop says which group
@@ -1154,6 +1167,8 @@ mod tests {
         fail: bool,
         killed: std::sync::Mutex<Vec<String>>,
         created: std::sync::Mutex<Vec<String>>,
+        /// A note and its path, written as the pane is killed.
+        note_on_kill: Option<(PathBuf, Note)>,
     }
 
     impl Fake {
@@ -1201,6 +1216,9 @@ mod tests {
         async fn kill(&self, name: &str) -> Result<(), FakeError> {
             self.check()?;
             self.killed.lock().unwrap().push(name.to_owned());
+            if let Some((path, note)) = &self.note_on_kill {
+                crate::paths::write_json(path, note).unwrap();
+            }
             Ok(())
         }
     }
@@ -1491,6 +1509,100 @@ mod tests {
         assert!(error.to_string().contains("restore holds"), "{error}");
         assert!(fake.killed.lock().unwrap().contains(&"kersh-b".to_owned()));
         assert_eq!(host.load("b").unwrap(), running);
+    }
+
+    /// The note of `launch`, whose wrapper has already exited.
+    fn note(launch: u32, pgid: Option<i32>) -> Note {
+        let (mut wrapper, wrapper_pid) = own_group("/usr/bin/true", &[]);
+        wrapper.wait().unwrap();
+        Note {
+            launch,
+            wrapper_pid,
+            harness_pid: pgid,
+            pgid,
+            boot_id: crate::service::boot_id(),
+            exit: None,
+        }
+    }
+
+    /// No watcher runs in this test, so the note is never folded before
+    /// the stop: the stop reads it.
+    #[tokio::test]
+    async fn a_stop_before_the_first_poll_names_and_records_the_surviving_group() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host(tmp.path());
+        let fake = Fake::default();
+        let (child, pgid) = own_group("/bin/sleep", &["60"]);
+        put(
+            &host,
+            &record("a", State::Running, None, &conversation_id()),
+        );
+        crate::paths::write_json(&host.paths.note("a"), &note(1, Some(pgid))).unwrap();
+        let stopped = host.stop_on(&fake, "a").await;
+        let resumed = host.resume_on(&fake, "a", None, None).await;
+        end_group(child, pgid);
+
+        let stopped = stopped.unwrap();
+        assert_eq!(stopped.state, State::Ended);
+        let reason = stopped.reason.unwrap();
+        assert!(reason.ends_with(&format!("kill -- -{pgid}")), "{reason}");
+        assert_eq!(host.load("a").unwrap().pgid, Some(pgid));
+        let error = resumed.unwrap_err();
+        assert!(
+            error.to_string().contains(&format!("kill -- -{pgid}")),
+            "{error}"
+        );
+    }
+
+    /// The wrapper writes the group after its first note, so it can report
+    /// it only while the pane ends.
+    #[tokio::test]
+    async fn a_stop_names_a_group_reported_while_the_pane_ended() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host(tmp.path());
+        let (child, pgid) = own_group("/bin/sleep", &["60"]);
+        put(
+            &host,
+            &record("a", State::Running, None, &conversation_id()),
+        );
+        crate::paths::write_json(&host.paths.note("a"), &note(1, None)).unwrap();
+        let mut last = note(1, Some(pgid));
+        last.exit = Some(crate::wrapper::Exit {
+            kind: ExitKind::Ended,
+            status: Some(0),
+            reason: "exit status 0".to_owned(),
+            at: crate::util::now_rfc3339(),
+        });
+        let fake = Fake {
+            note_on_kill: Some((host.paths.note("a"), last)),
+            ..Fake::default()
+        };
+        let stopped = host.stop_on(&fake, "a").await;
+        end_group(child, pgid);
+        let reason = stopped.unwrap().reason.unwrap();
+        assert!(reason.ends_with(&format!("kill -- -{pgid}")), "{reason}");
+    }
+
+    /// A group an earlier launch reported is not the stopped launch's, so
+    /// the stop neither waits on it nor names it.
+    #[tokio::test]
+    async fn a_stop_ignores_the_note_of_an_older_launch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host = host(tmp.path());
+        let fake = Fake::default();
+        let (child, pgid) = own_group("/bin/sleep", &["60"]);
+        let mut running = record("a", State::Running, None, &conversation_id());
+        running.launches = 2;
+        put(&host, &running);
+        crate::paths::write_json(&host.paths.note("a"), &note(1, Some(pgid))).unwrap();
+        let started = Instant::now();
+        let stopped = host.stop_on(&fake, "a").await;
+        let took = started.elapsed();
+        end_group(child, pgid);
+        let stopped = stopped.unwrap();
+        assert_eq!(stopped.reason.as_deref(), Some("stopped"));
+        assert_eq!(stopped.pgid, None);
+        assert!(took < crate::restore::GROUP_WAIT, "waited {took:?}");
     }
 
     #[test]
