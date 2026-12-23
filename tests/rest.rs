@@ -220,6 +220,48 @@ fn start_refuses_a_relative_cwd_and_an_unknown_field() {
 }
 
 #[test]
+fn start_takes_session_variables_and_refuses_a_reserved_one() {
+    let env = Env::new();
+    env.start_host();
+    let client = http(&env);
+    let work = env.work().display().to_string();
+    let refused = json!({"harness": "claude-code", "cwd": work, "env": {"CODEX_HOME": "/x"}});
+    let response = client
+        .post(url("/v1/sessions"))
+        .json(&refused)
+        .send()
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    let error: Value = response.json().unwrap();
+    assert_eq!(error["code"], "usage", "{error:#}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap()
+            .contains("CODEX_HOME is reserved:"),
+        "{error:#}"
+    );
+
+    let body = json!({
+        "harness": "claude-code",
+        "cwd": work,
+        "prompt": "wait",
+        "env": {"QUEUE_SOCKET": "/q.sock"},
+    });
+    let response = client.post(url("/v1/sessions")).json(&body).send().unwrap();
+    assert!(
+        response.status().is_success(),
+        "{}",
+        response.text().unwrap()
+    );
+    let record: Value = response.json().unwrap();
+    assert_eq!(
+        record["runtime"]["settings"]["env"]["QUEUE_SOCKET"], "/q.sock",
+        "{record:#}"
+    );
+}
+
+#[test]
 fn changes_streams_the_records_that_read_and_logs_the_one_that_does_not() {
     let env = Env::new();
     env.start_host();

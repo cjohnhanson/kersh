@@ -382,6 +382,9 @@ pub struct StartRequest {
     pub cwd: Option<PathBuf>,
     pub tempdir: bool,
     pub labels: BTreeMap<String, String>,
+    /// Variables for the session, laid over the runtimes' env and checked
+    /// as a runtime's are. kersh keeps them for every resume and restore.
+    pub env: BTreeMap<String, String>,
     pub group: Option<String>,
     pub max_running: Option<u32>,
     pub name: Option<String>,

@@ -1298,7 +1298,7 @@ fn the_host_refuses_a_reserved_session_env() {
         assert!(
             matches!(&error, kersh::session::SessionError::Usage { message }
                 if message.contains(&format!("{key} is reserved:"))
-                    && message.ends_with("remove it from the runtime's env")),
+                    && message.ends_with("remove it from the runtime's env or --env")),
             "{key}: {error:?}"
         );
     }
@@ -1327,6 +1327,53 @@ fn a_gaff_profile_in_the_login_environment_never_reaches_an_unprofiled_session()
     let harness_env = env.fake_log(&id, ".env");
     assert!(harness_env.contains(&format!("KERSH_SESSION={id}")));
     assert!(!harness_env.contains("GAFF_PROFILE"), "{harness_env}");
+}
+
+#[test]
+fn start_env_reaches_the_harness_over_the_runtime_and_refuses_a_reserved_variable() {
+    let env = Env::new();
+    let runtime = env.work().join("queue.yml");
+    std::fs::write(
+        &runtime,
+        "harness: claude-code\nenv:\n  QUEUE_SOCKET: /from/runtime\n  KEEP: yes\n",
+    )
+    .unwrap();
+    let output = env.kersh(&["runtime", "add", "queue", runtime.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let id = env.start(
+        &[
+            "--runtime",
+            "queue",
+            "--env",
+            "QUEUE_SOCKET=/from/start",
+            "--env",
+            "PAIR=a=b",
+        ],
+        "wait",
+    );
+    env.wait(&id, "the harness pid", |r| r["harness_pid"].is_i64());
+    let harness_env = env.fake_log(&id, ".env");
+    for line in ["QUEUE_SOCKET=/from/start", "KEEP=yes", "PAIR=a=b"] {
+        assert!(
+            harness_env.lines().any(|l| l == line),
+            "{line} missing: {harness_env}"
+        );
+    }
+
+    for (flag, needle) in [
+        ("CLAUDE_CONFIG_DIR=/x", "CLAUDE_CONFIG_DIR is reserved:"),
+        ("NOVALUE", "use --env KEY=VALUE"),
+        ("=x", "is not a variable name"),
+    ] {
+        let output = env.kersh(&["start", "--harness", "claude-code", "--env", flag]);
+        assert_eq!(output.status.code(), Some(2), "{flag}: {}", stderr(&output));
+        assert!(
+            stderr(&output).contains(needle),
+            "{flag}: {}",
+            stderr(&output)
+        );
+    }
 }
 
 #[test]
