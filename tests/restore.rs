@@ -37,6 +37,42 @@ fn restore_line(record: &Value) -> &Value {
     &record["restores"].as_array().unwrap().last().unwrap()["line"]
 }
 
+/// A harness that dies by a signal at every launch is resumed three
+/// times, then held: each resume can start a paid turn, and nothing a
+/// fourth try changes makes it live.
+#[test]
+fn a_harness_that_keeps_dying_is_held_after_three_resumes() {
+    let env = Env::new();
+    add_worker(&env, "claude-code");
+    let id = env.start(&["--runtime", "claude-code-worker"], "wait");
+    let record = env.running_with_pid(&id);
+    std::fs::write(env.home().join("crash"), "").unwrap();
+    support::kill(
+        i32::try_from(record["harness_pid"].as_i64().unwrap()).unwrap(),
+        "KILL",
+    );
+    let record = env.wait(&id, "the hold", |r| r["state"] == "held");
+    let restores = record["restores"].as_array().unwrap();
+    let outcomes: Vec<&str> = restores
+        .iter()
+        .map(|r| r["outcome"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        outcomes,
+        ["resumed", "resumed", "resumed", "held"],
+        "{record}"
+    );
+    let reason = record["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("it was resumed 3 times in 5 minutes"),
+        "{reason}"
+    );
+    // Nothing launches after the hold.
+    std::thread::sleep(Duration::from_secs(8));
+    assert_eq!(env.launches(&id).len(), 4, "{:?}", env.launches(&id));
+    assert_eq!(env.record(&id)["state"], "held");
+}
+
 #[test]
 fn a_server_killed_then_a_host_restart_resumes_claude_and_codex_with_the_resume_prompt() {
     let env = Env::new();

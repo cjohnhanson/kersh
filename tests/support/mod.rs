@@ -32,7 +32,9 @@ pub const CODEX_STREAM: &str = include_str!("../fixtures/codex-stream.jsonl");
 /// to exit 0 after four seconds, `survivor` to leave a child in its
 /// process group that ignores HUP and TERM (its pid in
 /// `$HOME/fakelog/<session>.survivor`) and wait, `hupsurvivor` to do the
-/// same and ignore HUP itself, or anything else to wait. Each log file is
+/// same and ignore HUP itself, or anything else to wait. While
+/// `$HOME/crash` exists, every interactive launch kills itself with
+/// SIGKILL after writing its `.args`. Each log file is
 /// written whole to a temp name and moved into place, so a test that polls
 /// for it never reads a part of it. The `.args` file comes last, after the
 /// transcript and the survivor: once it exists, the launch has set up all
@@ -80,6 +82,8 @@ case "$last" in
   hupsurvivor) survivor; trap '' HUP ;;
 esac
 args "$@"
+# A harness that dies by a signal at every launch while the file exists.
+[ -f "$HOME/crash" ] && kill -9 $$
 case "$last" in
   exit0) echo "fake claude says hi"; sleep 1; exit 0 ;;
   exit3) echo "fake claude fails"; exit 3 ;;
