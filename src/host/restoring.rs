@@ -37,27 +37,29 @@ use crate::wrapper::Hold;
 /// The cause named when the session server was found gone.
 pub(super) const SERVER_STOPPED: &str = "the session server stopped";
 
+/// The cause named when the session's own pane closed.
+const PANE_CLOSED: &str = "its pane closed";
+
 /// How many resumes after the session's own pane closed, inside
 /// `RESUME_WINDOW`, hold the next restore. A server stop or a reboot
 /// does not count: every session comes back after those.
 const RESUME_LIMIT: usize = 3;
 const RESUME_WINDOW: Duration = Duration::from_secs(5 * 60);
 
-/// How many of the record's restores in the window before `now` resumed
+/// How many of a record's restores in the window before `now` resumed
 /// it after its own pane closed. Restore times are fixed-width RFC 3339
 /// in UTC, so they compare as text.
-fn recent_pane_closes(record: &Record, now: std::time::SystemTime) -> usize {
+fn recent_pane_closes(restores: &[Restore], now: std::time::SystemTime) -> usize {
     let since = now
         .checked_sub(RESUME_WINDOW)
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .unwrap_or_default();
     let cutoff = crate::util::rfc3339(since);
-    record
-        .restores
+    restores
         .iter()
         .filter(|r| {
             r.outcome == RestoreOutcome::Resumed
-                && r.after.starts_with("its pane closed")
+                && r.after.starts_with(PANE_CLOSED)
                 && r.at >= cutoff
         })
         .count()
@@ -429,7 +431,7 @@ impl Host {
                     .and_then(|reason| reason.split(';').next())
                     .filter(|_| record.state == State::Running)
                     .map_or_else(String::new, |reason| format!(" ({reason})"));
-                format!("its pane closed{why}")
+                format!("{PANE_CLOSED}{why}")
             };
             if let Ok(mut attempted) = self.attempted.lock() {
                 attempted.insert(record.id.clone(), Instant::now());
@@ -514,7 +516,7 @@ impl Host {
         }
         // A harness that keeps dying on its own is held, not resumed
         // again: each resume can start a paid turn.
-        let recent = recent_pane_closes(record, std::time::SystemTime::now());
+        let recent = recent_pane_closes(&record.restores, std::time::SystemTime::now());
         if recent >= RESUME_LIMIT {
             return hold(format!(
                 "it was resumed {recent} times in {} minutes and its pane closed each time; \
@@ -792,5 +794,55 @@ impl Host {
         for id in crate::restore::prune(&self.paths, records, std::time::SystemTime::now()) {
             eprintln!("kersh host: removed session {id}, ended more than 30 days ago");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn restore(at: std::time::SystemTime, after: &str, outcome: RestoreOutcome) -> Restore {
+        let since = at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        Restore {
+            at: crate::util::rfc3339(since),
+            after: after.to_owned(),
+            outcome,
+            build_change: None,
+            line: String::new(),
+        }
+    }
+
+    /// Only resumes after the session's own pane closed, inside the
+    /// window, count: a server stop, a reboot, a restart or a hold does
+    /// not, and neither does a pane close older than the window.
+    #[test]
+    fn only_recent_resumes_after_a_pane_close_count() {
+        let now = std::time::SystemTime::now();
+        let minutes = |m: u64| now - Duration::from_secs(m * 60);
+        let three = |at, after: &str, outcome| vec![restore(at, after, outcome); 3];
+        let resumed = RestoreOutcome::Resumed;
+        let closed = "its pane closed: exit 137";
+        for after in [SERVER_STOPPED, "a reboot", "kersh restart --mux"] {
+            assert_eq!(
+                recent_pane_closes(&three(minutes(1), after, resumed), now),
+                0,
+                "{after}"
+            );
+        }
+        assert_eq!(
+            recent_pane_closes(&three(minutes(6), closed, resumed), now),
+            0,
+            "old"
+        );
+        assert_eq!(
+            recent_pane_closes(&three(minutes(1), closed, RestoreOutcome::Held), now),
+            0,
+            "held"
+        );
+        assert_eq!(
+            recent_pane_closes(&three(minutes(1), closed, resumed), now),
+            3,
+            "recent"
+        );
     }
 }
