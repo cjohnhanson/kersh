@@ -73,8 +73,11 @@ if [ "$headless" = 1 ]; then
   exit 0
 fi
 case "$last" in *notranscript*) ;; *) transcript ;; esac
+# The child inherits the ignored signals, so it ignores them from its start.
 survivor() {
-  ( trap '' HUP TERM; exec sleep 600 ) </dev/null >/dev/null 2>&1 &
+  trap '' HUP TERM
+  sleep 600 </dev/null >/dev/null 2>&1 &
+  trap - HUP TERM
   echo "$!" | put "$HOME/fakelog/$KERSH_SESSION.survivor"
 }
 case "$last" in
