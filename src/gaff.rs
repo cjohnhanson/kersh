@@ -62,7 +62,8 @@ pub enum Outcome {
     Allow(String),
     /// A guard or a hold refused, with the reason.
     Refuse(String),
-    /// gaff could not answer: absent, timed out, or an unexpected exit.
+    /// gaff could not answer: absent, timed out, an unexpected exit, or
+    /// tool arguments that are not a readable JSON object.
     /// Every tool call fails closed on this, and the up-front probe
     /// aborts the run on it.
     Failed(String),
@@ -93,9 +94,12 @@ impl Gaff {
         if let Some((name, args)) = tool {
             map.insert("tool_name".to_owned(), name.into());
             // The arguments are a JSON object; a guard reads a field of it.
-            if let Ok(input) = serde_json::from_str::<serde_json::Value>(args) {
-                map.insert("tool_input".to_owned(), input);
-            }
+            let Ok(input @ serde_json::Value::Object(_)) = serde_json::from_str(args) else {
+                return Outcome::Failed(
+                    "the tool arguments are not a readable JSON object".to_owned(),
+                );
+            };
+            map.insert("tool_input".to_owned(), input);
         }
         let payload = serde_json::Value::Object(map);
 

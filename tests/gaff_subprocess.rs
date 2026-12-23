@@ -183,3 +183,18 @@ async fn an_absent_binary_fails_closed() {
         Outcome::Failed(_)
     ));
 }
+
+#[tokio::test]
+async fn a_tool_call_with_unreadable_arguments_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = dir.path().join("rec");
+    std::fs::create_dir(&rec).unwrap();
+    let bin = fake_gaff(dir.path(), &rec, "exit 0");
+    let gaff = gaff_with(&bin);
+    for args in ["", "{", "[]", "\"text\""] {
+        match gaff.hook("pre_tool_call", Some(("bash", args))).await {
+            Outcome::Failed(reason) => assert!(reason.contains("arguments"), "{args}: {reason}"),
+            other => panic!("{args}: {other:?}"),
+        }
+    }
+}
