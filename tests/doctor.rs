@@ -149,8 +149,14 @@ impl Drop for HeldLock {
     }
 }
 
-/// Hold `host.lock` as a running host would, naming `version`.
+/// Hold `host.lock` as a running host of this protocol schema would,
+/// naming `version`.
 fn hold_host_lock(env: &Env, version: &str) -> HeldLock {
+    hold_host_lock_of(env, version, kersh::proto::PROTOCOL_SCHEMA)
+}
+
+/// Hold `host.lock` as a running host would, naming `version` and `schema`.
+fn hold_host_lock_of(env: &Env, version: &str, schema: u32) -> HeldLock {
     std::fs::create_dir_all(env.state()).unwrap();
     let sleeper = std::process::Command::new("/bin/sleep")
         .arg("300")
@@ -163,7 +169,7 @@ fn hold_host_lock(env: &Env, version: &str) -> HeldLock {
             "pid": sleeper.id(),
             "entry": ["kersh"],
             "version": version,
-            "schema": 1,
+            "schema": schema,
         })
         .to_string(),
     )
@@ -196,6 +202,41 @@ fn a_host_of_this_version_passes() {
     let output = env.kersh(&["doctor", "--json"]);
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(find(&lines(&output), "host", "host")["state"], "ok");
+}
+
+/// The report says which side to change. An older host is stopped; against
+/// a newer one this kersh is updated, since a stopped host comes back as an
+/// older one. Versions compare as versions (0.10.0 is newer than 0.9.0); two
+/// builds of one version compare by schema.
+#[test]
+fn the_host_report_says_whether_to_stop_the_host_or_update_this_kersh() {
+    let this = env!("CARGO_PKG_VERSION");
+    let next = kersh::proto::PROTOCOL_SCHEMA + 1;
+    let prev = kersh::proto::PROTOCOL_SCHEMA - 1;
+    for (version, schema, stop) in [
+        ("0.0.1", prev, true),
+        ("0.10.0", next, false),
+        ("99.0.0", kersh::proto::PROTOCOL_SCHEMA, false),
+        (this, prev, true),
+        (this, next, false),
+    ] {
+        let env = wired();
+        let _lock = hold_host_lock_of(&env, version, schema);
+        let output = env.kersh(&["doctor", "--json"]);
+        let items = lines(&output);
+        let host = find(&items, "host", "host");
+        let detail = host["detail"].as_str().unwrap_or_default();
+        let case = format!("kersh {version} schema {schema}: {host}");
+        assert_eq!(host["state"], "mismatch", "{case}");
+        assert_eq!(output.status.code(), Some(1), "{case}");
+        if stop {
+            assert!(detail.contains("stop that host"), "{case}");
+            assert!(!detail.contains("update"), "{case}");
+        } else {
+            assert!(detail.contains("update `"), "{case}");
+            assert!(!detail.contains("stop"), "{case}");
+        }
+    }
 }
 
 /// Every path under `root` with its size, mode, modification time, and

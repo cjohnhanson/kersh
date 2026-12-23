@@ -47,6 +47,28 @@ pub struct HostLock {
     pub schema: u32,
 }
 
+impl HostLock {
+    /// Whether this host is a newer build than this one: by version when
+    /// both versions read and differ, else by protocol schema.
+    #[must_use]
+    pub fn newer_than_this(&self) -> bool {
+        match (
+            semver::Version::parse(&self.version),
+            semver::Version::parse(crate::proto::VERSION),
+        ) {
+            (Ok(host), Ok(this)) if host != this => host > this,
+            _ => self.schema > crate::proto::PROTOCOL_SCHEMA,
+        }
+    }
+}
+
+/// The path of the running executable, to name the program to update: a
+/// kersh built into another program is updated with that program.
+#[must_use]
+pub fn this_program() -> String {
+    std::env::current_exe().map_or_else(|_| "kersh".to_owned(), |p| p.display().to_string())
+}
+
 /// Read `host.lock`, if a host wrote one.
 #[must_use]
 pub fn read_lock(paths: &Paths) -> Option<HostLock> {

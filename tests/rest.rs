@@ -182,6 +182,41 @@ fn a_send_with_keys_never_reaches_a_host_of_schema_2() {
     assert_eq!(old.requests(), 0, "the send reached the old host");
 }
 
+/// Against a newer host this kersh is the one to update: stopping the host
+/// would bring back an older one. The refusal says so, names no kill, and
+/// sends nothing. A version that does not read compares by schema.
+#[test]
+fn against_a_newer_host_the_refusal_says_to_update_this_kersh() {
+    let next = kersh::proto::PROTOCOL_SCHEMA + 1;
+    for version in ["0.10.0", "unknown"] {
+        let env = Env::new();
+        let host = FakeHost::start(
+            &env,
+            next,
+            version,
+            format!(
+                "HTTP/1.1 204 No Content\r\nkersh-schema: {next}\r\nkersh-version: {version}\r\nconnection: close\r\n\r\n"
+            ),
+        );
+        let output = env.kersh(&["send", "acme1", "--key", "Escape"]);
+        let text = support::stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{version}: {text}");
+        for needle in [
+            &format!("kersh {version}"),
+            &format!("schema {next}"),
+            &format!("kersh {VERSION}"),
+            "update `",
+        ] {
+            assert!(
+                text.contains(needle),
+                "{version}: `{needle}` is missing: {text}"
+            );
+        }
+        assert!(!text.contains("kill"), "{version}: {text}");
+        assert_eq!(host.requests(), 0, "{version}: the send reached the host");
+    }
+}
+
 /// A client of schema 2 that reaches this host is refused before the
 /// host acts, so a send of it presses no Enter.
 #[test]
