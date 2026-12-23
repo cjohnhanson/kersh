@@ -79,11 +79,47 @@ pub struct ResumeBody {
     pub max_running: Option<u32>,
 }
 
-/// The body of a send.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+/// The body of a send. The text is pasted and followed by Enter, unless
+/// `no_enter` is set; then each key in `keys` is pressed in order. With
+/// keys and no text, only the keys are pressed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct SendBody {
-    /// The text typed into the session, followed by Enter.
+    /// The text pasted into the session. An end-of-paste sequence in it is
+    /// removed, so the text cannot press keys of its own.
+    #[serde(default)]
     pub text: String,
+    /// tmux key names (`Enter`, `Down`, `Escape`, `C-c`, `y`) pressed after
+    /// the text. A name tmux does not know is refused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
+    /// Paste the text without the Enter after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_enter: bool,
+}
+
+impl SendBody {
+    /// The first key name tmux does not know, if any. `None` and `Any` name
+    /// no key a person presses, so they are refused too.
+    #[must_use]
+    pub fn unknown_key(&self) -> Option<&str> {
+        self.keys
+            .iter()
+            .find(|key| {
+                key.eq_ignore_ascii_case("none")
+                    || key.eq_ignore_ascii_case("any")
+                    || rmux_core::key_string_lookup_string(key).is_none()
+            })
+            .map(String::as_str)
+    }
+
+    /// The text as pasted: without the bracketed-paste sequences, so the
+    /// paste ends only where kersh ends it.
+    #[must_use]
+    pub fn paste(&self) -> String {
+        self.text
+            .replace("\u{1b}[201~", "")
+            .replace("\u{1b}[200~", "")
+    }
 }
 
 /// What `GET /v1/version` answers.

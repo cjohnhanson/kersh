@@ -93,11 +93,12 @@ $ kersh ps
 no sessions. `kersh start` starts one.
 ```
 
-`attach` opens the terminal while `C-]` leaves it running. For running interactive sessions, `send` types text then Enter; `--prompt-file` accepts a file or `-` (default stdin):
+`attach` opens the terminal while `C-]` leaves it running. For running interactive sessions, `send` types text then Enter; `--prompt-file` accepts a file or `-` (default stdin). `--no-enter` types the text without the Enter. `--key <name>` presses a key after the text, and repeats: tmux key names such as `Enter`, `Escape`, `Up`, `Down`, `Tab`, `BSpace`, `C-c` or `y`. With `--key` and no `--prompt-file`, `send` presses only the keys, so a menu takes `--key Down --key Enter`. An unknown key name exits `2` before anything is typed. An end-of-paste sequence in the text is removed. Two sends to one session at once reach it one after the other:
 
 ```sh
 kersh attach <id>
 kersh send <id> --prompt-file task.txt
+kersh send <id> --key Down --key Enter
 ```
 
 `events` prints headless events as JSON lines after sequence `--since` (default `0`); `--text` selects summaries and `--follow` continues until execution stops. `screen` prints plain text, with `--follow` repeating it on changes:

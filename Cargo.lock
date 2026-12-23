@@ -4495,6 +4495,7 @@ dependencies = [
  "rig-core",
  "rmcp",
  "rmux-client",
+ "rmux-core",
  "rmux-proto",
  "rmux-sdk",
  "rmux-server",

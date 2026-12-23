@@ -24,7 +24,8 @@ const AGY_STREAM: &str = include_str!("fixtures/agy-stream.jsonl");
 /// `stream` replays the canned stream, `hang` prints init and sleeps,
 /// `fail` exits 4, `spawn` starts a child and waits for it, and `spam`
 /// exits 0 leaving a child that keeps printing. Interactive, the last
-/// argument decides: `exit0`, `exit3`, `hold` to wait as itself, or
+/// argument decides: `exit0`, `exit3`, `hold` to wait as itself, `keys`
+/// to write every byte its terminal receives to `<session>.keys`, or
 /// anything else to wait. Each log file is written whole to a temp name
 /// and moved into place, so a test that polls for it never reads a part.
 const FAKE_CLAUDE: &str = r#"#!/bin/sh
@@ -61,6 +62,7 @@ case "$last" in
   exit0) echo "fake claude says hi"; sleep 1; exit 0 ;;
   exit3) echo "fake claude fails"; exit 3 ;;
   hold) echo "fake claude holding"; sleep 600; exit 0 ;;
+  keys) stty raw -echo; echo "fake claude keys"; exec cat > "$HOME/fakelog/$KERSH_SESSION.keys" ;;
   *) echo "fake claude waiting"; exec sleep 600 ;;
 esac
 "#;
@@ -657,6 +659,136 @@ fn send_types_into_an_interactive_session_and_screen_reads_it_without_a_host() {
         Some(1),
         "send needs a running session"
     );
+}
+
+impl Env {
+    /// A session whose fake harness records the bytes its terminal gets.
+    fn keys_session(&self) -> (String, PathBuf) {
+        let id = self.start(&["--harness", "claude-code"], "keys");
+        self.wait(&id, "the harness pid", |r| r["harness_pid"].is_i64());
+        // The log exists once the terminal is raw and `cat` reads it.
+        let log = self.home().join(format!("fakelog/{id}.keys"));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !log.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the fake never read its terminal"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        (id, log)
+    }
+}
+
+/// The bytes the fake harness has received once they stop growing and
+/// hold `want`, or what it had at the deadline.
+fn received(log: &Path, want: &[u8]) -> Vec<u8> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let bytes = std::fs::read(log).unwrap_or_default();
+        if bytes.windows(want.len().max(1)).any(|w| w == want) || Instant::now() > deadline {
+            std::thread::sleep(Duration::from_millis(300));
+            return std::fs::read(log).unwrap_or_default();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// A menu needs keys, not text: `--key` presses each named key in order,
+/// with no paste around it and no Enter of its own.
+#[test]
+fn send_presses_named_keys_without_a_paste_or_an_enter() {
+    let env = Env::new();
+    let (id, log) = env.keys_session();
+    let output = env.kersh(&[
+        "send", &id, "--key", "Down", "--key", "Down", "--key", "Enter",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(received(&log, b"\r"), b"\x1b[B\x1b[B\r");
+}
+
+/// `--no-enter` types the text and leaves the line open.
+#[test]
+fn send_no_enter_types_the_text_alone() {
+    let env = Env::new();
+    let (id, log) = env.keys_session();
+    let output = env.kersh_in(
+        &[
+            "send",
+            &id,
+            "--prompt-file",
+            "-",
+            "--no-enter",
+            "--key",
+            "Tab",
+        ],
+        "draft\n",
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(received(&log, b"\t"), b"\x1b[200~draft\x1b[201~\t");
+}
+
+/// An unknown key name is refused before anything is typed: rmux would
+/// otherwise type the name as text.
+#[test]
+fn send_refuses_an_unknown_key_name_and_types_nothing() {
+    let env = Env::new();
+    let (id, log) = env.keys_session();
+    let output = env.kersh(&["send", &id, "--key", "Down", "--key", "Dwon"]);
+    // A session usage error: docs/kersh.md, exit codes.
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("`Dwon` is not a key name"),
+        "{}",
+        stderr(&output)
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(std::fs::read(&log).unwrap_or_default(), b"");
+}
+
+/// Text cannot end kersh's paste early and press keys of its own.
+#[test]
+fn send_strips_the_end_of_paste_sequence_from_text() {
+    let env = Env::new();
+    let (id, log) = env.keys_session();
+    let output = env.kersh_in(&["send", &id], "a\u{1b}[201~\u{1b}[Bb\n");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(received(&log, b"\r"), b"\x1b[200~a\x1b[Bb\x1b[201~\r");
+}
+
+/// Sends at once reach the pane whole, each paste followed by its own
+/// Enter. Without a lock per session the pastes and Enters interleave on
+/// some runs, so it fails only some of the time on code without one.
+#[test]
+fn concurrent_sends_do_not_merge() {
+    let env = Env::new();
+    let (id, log) = env.keys_session();
+    let sends: Vec<_> = (0..8)
+        .map(|i| {
+            let mut child = env
+                .command(&["send", &id])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            std::io::Write::write_all(&mut stdin, format!("message-{i}").as_bytes()).unwrap();
+            drop(stdin);
+            child
+        })
+        .collect();
+    for child in sends {
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{}", stderr(&output));
+    }
+    let bytes = received(&log, b"message-");
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    for i in 0..8 {
+        let whole = format!("\u{1b}[200~message-{i}\u{1b}[201~\r");
+        assert_eq!(text.matches(&whole).count(), 1, "message-{i}: {text:?}");
+    }
+    assert_eq!(text.matches('\r').count(), 8, "{text:?}");
 }
 
 #[test]

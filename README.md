@@ -115,7 +115,7 @@ A `running` session has an active harness or awaits restore after a signal. A `h
 kersh stop $KERSH_SESSION
 ```
 
-`kersh send` types text and Enter into a running `interactive` session. `kersh events` prints headless events, `kersh screen` prints terminal contents, and `kersh rm` deletes `ended` sessions' records, events, and temp directories.
+`kersh send` types text and Enter into a running `interactive` session, or presses named keys with `--key`, such as `--key Down --key Enter` for a menu. `kersh events` prints headless events, `kersh screen` prints terminal contents, and `kersh rm` deletes `ended` sessions' records, events, and temp directories.
 
 With `--group` and `--max-running`, starts at the group's limit exit `3`. kersh keeps the group's last limit, and resumes and restarts of sessions that are not running check it too; `kersh resume --max-running N` replaces it.
 

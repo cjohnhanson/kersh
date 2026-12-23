@@ -86,6 +86,8 @@ rmux-sdk = { version = "=0.10.0", default-features = false }
 rmux-client = { version = "=0.10.0", default-features = false }
 rmux-proto = { version = "=0.10.0", default-features = false }
 rmux-server = { version = "=0.10.0", default-features = false }
+# tmux's key-name table, so a send refuses a key name rmux would type as text.
+rmux-core = { version = "=0.10.0", default-features = false }
 # `kersh serve`: MCP on stdio only. The streamable HTTP transport is off,
 # so the server opens no listener.
 rmcp = { version = "3", default-features = false, features = ["server", "transport-io"] }

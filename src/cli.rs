@@ -182,13 +182,22 @@ enum Command {
         #[command(flatten)]
         json: JsonArg,
     },
-    /// Type text into a running interactive session, then Enter.
+    /// Type text into a running interactive session, then Enter, or press keys.
     Send {
         /// The session.
         id: String,
-        /// The text, from this file or standard input for `-`.
-        #[arg(long, value_name = "PATH|-", default_value = "-")]
-        prompt_file: PathBuf,
+        /// The text, from this file or standard input for `-`. Default: `-`,
+        /// or no text when `--key` is given.
+        #[arg(long, value_name = "PATH|-")]
+        prompt_file: Option<PathBuf>,
+        /// Press this key after the text: a tmux key name such as `Enter`,
+        /// `Escape`, `Up`, `Down`, `Tab`, `BSpace`, `C-c` or `y`. Repeat for
+        /// more keys.
+        #[arg(long = "key", value_name = "NAME")]
+        keys: Vec<String>,
+        /// Type the text without the Enter after it.
+        #[arg(long)]
+        no_enter: bool,
     },
     /// Print a headless session's events as JSON lines.
     Events {
@@ -620,7 +629,17 @@ fn command_into(command: Command) -> Option<crate::cli_sessions::SessionCmd> {
             },
             _ => S::RestartMux { json: json.json },
         },
-        Command::Send { id, prompt_file } => S::Send { id, prompt_file },
+        Command::Send {
+            id,
+            prompt_file,
+            keys,
+            no_enter,
+        } => S::Send {
+            id,
+            prompt_file,
+            keys,
+            no_enter,
+        },
         Command::Events {
             id,
             since,

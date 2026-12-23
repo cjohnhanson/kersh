@@ -1,4 +1,4 @@
-Type text into a running interactive session, then Enter
+Type text into a running interactive session, then Enter, or press keys
 
 Usage: kersh send [OPTIONS] <ID>
 
@@ -6,5 +6,7 @@ Arguments:
   <ID>  The session
 
 Options:
-      --prompt-file <PATH|->  The text, from this file or standard input for `-` [default: -]
+      --prompt-file <PATH|->  The text, from this file or standard input for `-`. Default: `-`, or no text when `--key` is given
+      --key <NAME>            Press this key after the text: a tmux key name such as `Enter`, `Escape`, `Up`, `Down`, `Tab`, `BSpace`, `C-c` or `y`. Repeat for more keys
+      --no-enter              Type the text without the Enter after it
   -h, --help                  Print help
