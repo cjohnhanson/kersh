@@ -375,6 +375,9 @@ struct StartArgs {
     /// A label kersh stores and echoes, never reads. Repeatable.
     #[arg(long = "label", value_name = "KEY=VALUE")]
     labels: Vec<String>,
+    /// A variable for the session, over its runtimes' env. Repeatable.
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    env: Vec<String>,
     /// The session's group, for --max-running.
     #[arg(long, value_name = "GROUP")]
     group: Option<String>,
@@ -583,6 +586,7 @@ fn command_into(command: Command) -> Option<crate::cli_sessions::SessionCmd> {
                     cwd: args.cwd,
                     tempdir: args.tempdir,
                     labels: args.labels,
+                    env: args.env,
                     group: args.group,
                     max_running: args.max_running,
                     name: args.name,

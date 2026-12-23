@@ -28,6 +28,7 @@ pub struct StartInput {
     pub cwd: Option<PathBuf>,
     pub tempdir: bool,
     pub labels: Vec<String>,
+    pub env: Vec<String>,
     pub group: Option<String>,
     pub max_running: Option<u32>,
     pub name: Option<String>,
@@ -219,6 +220,20 @@ fn parse_labels(labels: &[String]) -> Result<BTreeMap<String, String>, SessionEr
         map.insert(key.to_owned(), value.to_owned());
     }
     Ok(map)
+}
+
+/// `--env` pairs; the host checks each name.
+fn parse_env(pairs: &[String]) -> Result<BTreeMap<String, String>, SessionError> {
+    pairs
+        .iter()
+        .map(|pair| {
+            pair.split_once('=')
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .ok_or_else(|| {
+                    SessionError::usage(format!("`{pair}` has no value; use --env KEY=VALUE"))
+                })
+        })
+        .collect()
 }
 
 /// Indent each line by two spaces, as a runtime sits in runtimes.yml.
@@ -566,6 +581,10 @@ fn start(input: StartInput, json: bool) -> ExitCode {
         Ok(labels) => labels,
         Err(error) => return report(&error),
     };
+    let env = match parse_env(&input.env) {
+        Ok(env) => env,
+        Err(error) => return report(&error),
+    };
     let prompt = match input.prompt_file.as_deref().map(read_prompt).transpose() {
         Ok(prompt) => prompt,
         Err(error) => return report(&error),
@@ -586,6 +605,7 @@ fn start(input: StartInput, json: bool) -> ExitCode {
         cwd: input.cwd,
         tempdir: input.tempdir,
         labels,
+        env,
         group: input.group,
         max_running: input.max_running,
         name: input.name,

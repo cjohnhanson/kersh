@@ -201,6 +201,12 @@ fn tools() -> Vec<Tool> {
                     false,
                 ),
                 (
+                    "env",
+                    json!({"type": "object", "additionalProperties": {"type": "string"},
+                           "description": "Variables for the session, over its runtimes' env."}),
+                    false,
+                ),
+                (
                     "group",
                     text("The session's group, for max_running."),
                     false,
@@ -507,6 +513,34 @@ mod tests {
             request.labels.get("card").map(String::as_str),
             Some("acme-3")
         );
+    }
+
+    /// The start tool offers every `StartRequest` field but the terminal
+    /// size, which an MCP client has no terminal to give.
+    #[test]
+    fn the_start_tool_offers_every_start_request_field() {
+        let tools = tools();
+        let start = tools
+            .iter()
+            .find(|tool| tool.name == "kersh_start")
+            .unwrap();
+        let offered: std::collections::BTreeSet<&str> = start
+            .input_schema
+            .get("properties")
+            .and_then(Value::as_object)
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let fields = serde_json::to_value(StartRequest::default()).unwrap();
+        let fields: std::collections::BTreeSet<&str> = fields
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .filter(|field| *field != "size")
+            .collect();
+        assert_eq!(offered, fields);
     }
 
     #[test]

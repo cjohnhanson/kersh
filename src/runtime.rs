@@ -235,7 +235,7 @@ pub fn check_env_key(key: &str) -> Result<(), String> {
         return Err(format!(
             "{key} is reserved: a runtime may not set {} variables, which change how a harness \
              loads its config, hooks, or code, or how its pane draws colours; remove it from \
-             the runtime's env",
+             the runtime's env or --env",
             families.join(", ")
         ));
     }
@@ -421,6 +421,10 @@ pub fn resolve(
     if !request.harness_flags.is_empty() {
         flags.extend(request.harness_flags.iter().cloned());
     }
+    for key in request.env.keys() {
+        check_env_key(key)?;
+    }
+    settings.env.extend(request.env.clone());
 
     if let Some(model) = &settings.model
         && !safe_model(model)
@@ -565,7 +569,7 @@ mod tests {
                 error.contains(&format!(
                     "{key} is reserved: a runtime may not set CLAUDE_*,"
                 )) && error.contains("NODE_*")
-                    && error.ends_with("remove it from the runtime's env"),
+                    && error.ends_with("remove it from the runtime's env or --env"),
                 "{key}: {error}"
             );
             assert!(!error.contains("kersh sets"), "{key}: {error}");
