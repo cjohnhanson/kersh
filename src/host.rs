@@ -210,6 +210,17 @@ async fn serve(host: Arc<Host>) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// Wait up to ten seconds for process `pid`, when there is one, to exit.
+async fn wait_for_exit(pid: Option<i32>) {
+    let Some(pid) = pid.and_then(rustix::process::Pid::from_raw) else {
+        return;
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while rustix::process::test_kill_process(pid).is_ok() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// Apply a wrapper's note to its record: the pids it reported, then how
 /// the harness exited. A note of an older launch changes nothing.
 fn fold_note(current: &mut Record, note: Note) {
@@ -796,17 +807,28 @@ impl Host {
             .await
             .map_err(|error| unreachable(&error))?
         {
-            mux.kill(&record.rmux_session)
-                .await
-                .map_err(|error| unreachable(&error))?;
+            // The session server gives a pane 100 ms after its hang-up,
+            // then kills the whole process group, with any child the
+            // harness left in it. So the wrapper is hung up first, and the
+            // pane is killed only once it has ended its harness and gone.
+            if record.boot_id.is_some()
+                && record.boot_id == crate::service::boot_id()
+                && let Some(pid) = record.wrapper_pid.and_then(rustix::process::Pid::from_raw)
+            {
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::HUP);
+                wait_for_exit(record.wrapper_pid).await;
+            }
+            // The pane can close by itself once its wrapper has gone.
+            if let Err(error) = mux.kill(&record.rmux_session).await
+                && mux
+                    .exists(&record.rmux_session)
+                    .await
+                    .map_err(|error| unreachable(&error))?
+            {
+                return Err(unreachable(&error));
+            }
         }
-        let Some(pid) = record.wrapper_pid.and_then(rustix::process::Pid::from_raw) else {
-            return Ok(());
-        };
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while rustix::process::test_kill_process(pid).is_ok() && Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        wait_for_exit(record.wrapper_pid).await;
         Ok(())
     }
 
@@ -1630,33 +1652,34 @@ mod tests {
             &record("a", State::Running, None, &conversation_id()),
         );
         let path = host.paths.note("a");
-        let killed = tmp.path().join("killed");
+        let ready = tmp.path().join("ready");
         let last = tmp.path().join("last.json");
-        // Once the pane is killed, it moves the last note into place, and
-        // `exec` makes that move its exit.
+        // Once it is hung up, it moves the last note into place, and
+        // `exec` makes that move its exit. Without a hang-up it ends by
+        // itself after some 30 seconds.
         let (mut wrapper, wrapper_pid) = own_group(
             "/bin/sh",
             &[
                 "-c",
-                r#"until [ -f "$1" ]; do sleep 0.02; done; sleep 0.5; exec mv "$2" "$3""#,
+                r#"trap 'sleep 0.5; exec mv "$2" "$3"' HUP; : > "$1"
+                i=0; while [ "$i" -lt 500 ]; do i=$((i + 1)); sleep 0.05; done"#,
                 "wrapper",
-                killed.to_str().unwrap(),
+                ready.to_str().unwrap(),
                 last.to_str().unwrap(),
                 path.to_str().unwrap(),
             ],
         );
-        let reaper = std::thread::spawn(move || wrapper.wait());
+        while !ready.exists() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let by_wrapper = |pgid| Note {
             wrapper_pid,
             ..note(1, pgid)
         };
         crate::paths::write_json(&path, &by_wrapper(None)).unwrap();
         crate::paths::write_json(&last, &by_wrapper(Some(pgid))).unwrap();
-        let fake = Fake {
-            note_on_kill: Some((killed, by_wrapper(None))),
-            ..Fake::default()
-        };
-        let stopped = host.stop_on(&fake, "a").await;
+        let reaper = std::thread::spawn(move || wrapper.wait());
+        let stopped = host.stop_on(&Fake::default(), "a").await;
         let _ = reaper.join();
         end_group(child, pgid);
         let reason = stopped.unwrap().reason.unwrap();

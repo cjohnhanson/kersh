@@ -685,6 +685,27 @@ fn a_stop_names_a_surviving_process_group_and_attach_explains_an_ended_session()
     support::kill(survivor, "KILL");
 }
 
+/// A harness that ignores the hang-up keeps its wrapper up for seconds.
+/// The stop waits for it, and neither ends the harness's child nor calls
+/// the session cleanly stopped.
+#[test]
+fn a_stop_with_a_slow_harness_leaves_and_names_its_child() {
+    let env = Env::new();
+    let id = env.start(&["--harness", "claude-code"], "hupsurvivor");
+    let before = env.running_with_pid(&id);
+    let survivor = env.survivor(&id);
+    let pgid = before["pgid"].as_i64().unwrap();
+
+    let output = env.kersh(&["stop", &id, "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let record: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(alive(survivor), "the stop ended the child: {record:#}");
+    let reason = record["reason"].as_str().unwrap();
+    assert!(reason.ends_with(&format!("kill -- -{pgid}")), "{reason}");
+    let harness = i32::try_from(before["harness_pid"].as_i64().unwrap()).unwrap();
+    assert!(!alive(harness), "the harness outlived the stop");
+}
+
 /// A clean stop says only that it stopped.
 #[test]
 fn a_clean_stop_says_stopped() {
