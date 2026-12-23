@@ -809,8 +809,21 @@ impl Host {
         self.capture_one(mux, &record).await;
         self.end_pane(mux, &record).await?;
         if matches!(record.state, State::Running | State::Held | State::Lost) {
+            // A child that ignores the hang-up outlives the pane. kersh
+            // kills no process it did not start; the stop says which group
+            // still runs, and the group stays recorded so a resume is
+            // refused until it ends, as a restart is.
+            let survivors = match restoring::current_group(&record) {
+                Some(pgid) if !restoring::group_empties(pgid).await => Some(pgid),
+                _ => None,
+            };
             record.state = State::Ended;
-            record.reason = Some("stopped".to_owned());
+            record.reason = Some(match survivors {
+                Some(pgid) => format!(
+                    "stopped; a process of it still runs in process group {pgid}: kill -- -{pgid}"
+                ),
+                None => "stopped".to_owned(),
+            });
             record.ended_at = Some(crate::util::now_rfc3339());
             record.held_run = None;
             self.save(&record)?;

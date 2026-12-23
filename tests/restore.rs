@@ -606,3 +606,57 @@ fn the_last_capture_is_printed_above_the_resumed_agent() {
         .unwrap();
     assert!(captured < restored && restored < waiting, "{text}");
 }
+
+/// A stop whose harness leaves a child running says so, with the group
+/// to end; the child is not killed, and a resume is refused until it ends.
+/// Attaching to the ended session names what brings it back.
+#[test]
+fn a_stop_names_a_surviving_process_group_and_attach_explains_an_ended_session() {
+    let env = Env::new();
+    let id = env.start(&["--harness", "claude-code"], "survivor");
+    let before = env.running_with_pid(&id);
+    let survivor = env.survivor(&id);
+    let pgid = before["pgid"].as_i64().unwrap();
+
+    let output = env.kersh(&["stop", &id, "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let record: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(record["state"], "ended");
+    let reason = record["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("stopped; a process of it still runs"),
+        "{reason}"
+    );
+    assert!(reason.ends_with(&format!("kill -- -{pgid}")), "{reason}");
+    assert!(alive(survivor), "kersh killed a process it did not start");
+
+    let output = env.kersh(&["resume", &id]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains(&format!("kill -- -{pgid}")),
+        "{}",
+        stderr(&output)
+    );
+
+    let output = env.kersh(&["attach", &id]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        stderr(&output).trim(),
+        format!(
+            "kersh: session {id} is ended and has no terminal to attach to; `kersh resume {id}` brings it back"
+        )
+    );
+    support::kill(survivor, "KILL");
+}
+
+/// A clean stop says only that it stopped.
+#[test]
+fn a_clean_stop_says_stopped() {
+    let env = Env::new();
+    let id = env.start(&["--harness", "claude-code"], "wait");
+    env.running_with_pid(&id);
+    let output = env.kersh(&["stop", &id, "--json"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let record: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(record["reason"], "stopped");
+}
