@@ -662,7 +662,7 @@ impl Host {
                     .flatten(),
             },
         };
-        self.end_pane(&mux, &record).await?;
+        self.end_pane(&mux, &mut record).await?;
         self.launch_again(&mux, &mut record, how, None).await
     }
 
