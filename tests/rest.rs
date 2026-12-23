@@ -136,7 +136,7 @@ fn a_host_of_the_old_schema_is_refused_naming_both_versions_and_the_fix() {
         "kersh 0.6.0",
         "schema 1",
         &format!("kersh {VERSION}"),
-        "schema 2",
+        &format!("schema {}", kersh::proto::PROTOCOL_SCHEMA),
         &format!("`kill {pid}`"),
         "the next kersh command starts a host of this build",
     ] {
@@ -155,8 +155,50 @@ fn a_host_of_the_old_schema_is_refused_naming_both_versions_and_the_fix() {
     let lock: Value =
         serde_json::from_str(&std::fs::read_to_string(env.state().join("host.lock")).unwrap())
             .unwrap();
-    assert_eq!(lock["schema"], 2, "{lock}");
+    assert_eq!(lock["schema"], kersh::proto::PROTOCOL_SCHEMA, "{lock}");
     assert_eq!(lock["version"], VERSION, "{lock}");
+}
+
+/// A host of schema 2 drops a send's `keys` and `no_enter` without an
+/// error, pastes the text and presses Enter. A send with keys must not
+/// reach it, and the refusal names the old host and how to replace it.
+#[test]
+fn a_send_with_keys_never_reaches_a_host_of_schema_2() {
+    let env = Env::new();
+    let old = FakeHost::start(
+        &env,
+        2,
+        "0.8.0",
+        "HTTP/1.1 204 No Content\r\nkersh-schema: 2\r\nkersh-version: 0.8.0\r\nconnection: close\r\n\r\n"
+            .to_owned(),
+    );
+    let pid = old.pid();
+    let output = env.kersh(&["send", "acme1", "--key", "Escape"]);
+    let text = support::stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    for needle in ["kersh 0.8.0", "schema 2", &format!("`kill {pid}`")] {
+        assert!(text.contains(needle), "`{needle}` is missing: {text}");
+    }
+    assert_eq!(old.requests(), 0, "the send reached the old host");
+}
+
+/// A client of schema 2 that reaches this host is refused before the
+/// host acts, so a send of it presses no Enter.
+#[test]
+fn a_request_of_schema_2_is_refused() {
+    let env = Env::new();
+    env.start_host();
+    let response = http(&env)
+        .post(url("/v1/sessions/acme1/send"))
+        .header("kersh-schema", "2")
+        .header("kersh-version", "0.8.0")
+        .json(&json!({"text": "x"}))
+        .send()
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    let error: Value = response.json().unwrap();
+    assert_eq!(error["code"], "schema", "{error:#}");
+    assert!(error.to_string().contains("0.8.0"), "{error}");
 }
 
 #[test]
@@ -171,7 +213,7 @@ fn a_response_without_this_schema_is_refused() {
         let env = Env::new();
         let host = FakeHost::start(
             &env,
-            2,
+            kersh::proto::PROTOCOL_SCHEMA,
             VERSION,
             format!("HTTP/1.1 204 No Content\r\n{headers}connection: close\r\n\r\n"),
         );

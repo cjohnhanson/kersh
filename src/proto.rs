@@ -28,8 +28,9 @@ use serde::{Deserialize, Serialize};
 use crate::session::{AgentRef, PaneSize, SessionError, Settings};
 
 /// The protocol schema this build speaks. Schema 1 was one JSON line per
-/// request; schema 2 is HTTP.
-pub const PROTOCOL_SCHEMA: u32 = 2;
+/// request; schema 2 is HTTP; schema 3 adds `keys` and `no_enter` to a
+/// send, which a schema 2 host drops without an error.
+pub const PROTOCOL_SCHEMA: u32 = 3;
 
 /// The version every message names.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
