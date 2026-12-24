@@ -52,7 +52,7 @@ transitions:
       rm -rf "$root/agents/mismatch"
 
       # docs and prime print.
-      kersh docs | grep -q "agent file" || { echo "FAIL: docs must print"; exit 1; }
+      kersh docs | grep -q "^## Agent files" || { echo "FAIL: docs must print"; exit 1; }
       kersh prime | grep -q "kersh" || { echo "FAIL: prime must print"; exit 1; }
 
       echo SURFACE_OK
