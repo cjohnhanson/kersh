@@ -58,7 +58,7 @@ For example, the complete lock line can be:
 {"pid":40848,"entry":["/path/to/kersh"],"version":"0.9.0","schema":3}
 ```
 
-`entry` is a list of strings that begins the host's command line. For this sample, `ps` shows your account followed by `/path/to/kersh host --state <state directory>`. Confirm that the owner is your account and the command begins with the strings in `entry`, in order, followed by `host --state` and your state directory. A stale lock can name a different process. Only after that match, send `SIGTERM`:
+`entry` is a list of strings that begins the host's command line. For this sample, `ps` shows your account followed by `/path/to/kersh host --state <state directory>`. Confirm that the owner is your account. Confirm the command starts with `entry` strings in order, then `host --state`, then your state directory. A stale lock can name a different process. Only after that match, send `SIGTERM`:
 
 ```sh
 kill "$pid"

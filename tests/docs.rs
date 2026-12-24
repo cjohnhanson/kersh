@@ -243,7 +243,7 @@ fn run_line(
 ) -> Result<(), String> {
     let deadline = Instant::now() + SETTLE;
     loop {
-        let result = compare(env, variables, line, status, output);
+        let result = compare(env, variables, line, status, output, LIMIT);
         if result.is_ok() || !only_reads(line) || Instant::now() > deadline {
             return result.map_err(|difference| format!("$ {line}\n{difference}"));
         }
@@ -251,13 +251,14 @@ fn run_line(
     }
 }
 
-/// Run one line once.
+/// Run one line once, for at most `limit`.
 fn compare(
     env: &support::Env,
     variables: &mut BTreeMap<String, String>,
     line: &str,
     status: i32,
     output: &str,
+    limit: Duration,
 ) -> Result<(), String> {
     let saved = env.root.path().join("variable");
     let name = assigned(line);
@@ -291,11 +292,11 @@ fn compare(
         if let Some(ended) = run.try_wait().unwrap() {
             break ended;
         }
-        if started.elapsed() > LIMIT {
+        if started.elapsed() > limit {
             support::kill(-i32::try_from(run.id()).unwrap(), "KILL");
             run.wait().unwrap();
             let printed = std::fs::read_to_string(&out).unwrap();
-            return Err(format!("still running after {LIMIT:?}\n{printed}"));
+            return Err(format!("still running after {limit:?}\n{printed}"));
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -422,9 +423,46 @@ fn a_page_sees_only_its_own_environment() {
 }
 
 #[test]
-#[should_panic(expected = "outside the page's directory")]
-fn a_file_outside_the_directory_is_refused() {
+#[should_panic(expected = "../x is outside the page's directory")]
+fn a_file_above_the_directory_is_refused() {
     let _ = try_page("```text {filename=\"../x\"}\nx\n```\n");
+}
+
+/// The file's folder does not exist, and `/dev/null` cannot hold it.
+#[test]
+#[should_panic(expected = "/dev/null/x is outside the page's directory")]
+fn an_absolute_file_is_refused() {
+    let _ = try_page("```text {filename=\"/dev/null/x\"}\nx\n```\n");
+}
+
+#[test]
+#[should_panic(expected = "output before the first command: one")]
+fn output_without_a_command_is_refused() {
+    steps("```console\none\n$ echo one\n```\n");
+}
+
+/// The line's shell and the program below it both end.
+#[test]
+fn a_line_that_does_not_end_is_stopped() {
+    let env = environment(Path::new("endless.md"));
+    let line = "echo first; sleep 30 & echo $! >pid; wait";
+    let limit = Duration::from_secs(1);
+    let difference = compare(&env, &mut BTreeMap::new(), line, 0, "", limit).unwrap_err();
+    assert_eq!(difference, "still running after 1s\nfirst\n");
+    let pid = std::fs::read_to_string(env.work().join("pid")).unwrap();
+    let deadline = Instant::now() + SETTLE;
+    loop {
+        let state = Command::new("/bin/ps")
+            .args(["-o", "stat=", "-p", pid.trim()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8(state.stdout).unwrap();
+        if state.is_empty() || state.starts_with('Z') {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{pid} still runs: {state}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
