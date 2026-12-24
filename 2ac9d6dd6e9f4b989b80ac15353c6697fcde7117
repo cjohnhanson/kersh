@@ -1,0 +1,5 @@
+signoff[review-code] PASS 2ac9d6d compared the runner with existing test-support patterns and traced subprocess handling, cleanup and error propagation.
+signoff[review-docs] PASS 2ac9d6d compared both removed documents with the new pages, checked actionable claims against source, and validated 42 local links and anchors; minor findings below.
+signoff[review-tests] PASS 2ac9d6d mapped runner behavior to named tests and inspected fixtures alongside the supplied CI and mutation results; minor: blockquote fences escape detection.
+signoff[review-deps] PASS 2ac9d6d checked the dependency delta, licences, maintenance, RustSec records, external commands and installation prerequisites without running Cargo.
+signoff[review-usability] PASS 2ac9d6d exercised help, initialization, validation, rendering, JSON output and four wrong turns through the wrapper, then inspected session workflows in source after startup failed.
