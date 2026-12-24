@@ -65,6 +65,7 @@ Leave `.agents/skills` as almanac vendors it; `almanac sync --check` reports dri
 | `tests/rig.rs` | rig end to end through the fake model: `--output jsonl`, the refusal of another harness, rig sessions, their limits and restore |
 | `tests/mcp.rs`, `tests/rest.rs` | the front ends end to end on the same harness: MCP over stdio, REST and its OpenAPI document over `host.sock`, and no TCP listener in any process |
 | `tests/help.rs`, `tests/snapshots/help/` | `--help` snapshots for every command |
+| `tests/docs.rs`, `tests/docs/` | Tests of documentation console examples and page setup files |
 | `tests/missouri/` | state-transition suites; `gaff-runner` holds gaff's hook-agent contract |
 | `tests/probes/` | probes of real harnesses; they need network and a signed-in harness, so no gate runs them |
 
@@ -84,5 +85,5 @@ Leave `.agents/skills` as almanac vendors it; `almanac sync --check` reports dri
 
 | Need | File |
 |------|------|
-| User docs | `README.md`, `docs/kersh.md` |
+| User docs | `README.md`, `docs/` |
 | Probe results the session code relies on | `tests/probes/RESULTS.md` |

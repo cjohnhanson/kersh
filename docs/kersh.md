@@ -1,304 +1,358 @@
-# Run agents with kersh
+<!-- metadata
+title: "Command and configuration reference"
+description: "Agent files, session commands, configuration and local APIs."
+type: reference
+-->
+# Command and configuration reference
 
-kersh runs declarative agents. Use `kersh docs` for this manual and `kersh prime` for an agent primer. You can check your version with `kersh --version`.
+Configure agents and sessions. `kersh docs` prints this compiled-in page without a topic; `kersh prime` abbreviates the command list. Command-specific `--help` lists flags.
 
-## Agent files
+## Commands
 
-An agent file is Markdown with YAML frontmatter at `agents/<name>/AGENT.md`. When you run `kersh init [NAME]`, it creates `kersh.yml` and a starter agent while keeping existing files. The default name is `reviewer`:
+| Command | Purpose |
+| --- | --- |
+| `init [NAME]` | Create a root and starter agent; default name `reviewer`; preserve existing files. |
+| `list`, `show NAME`, `check` | List descriptions, show settings and system prompt, validate definitions. |
+| `agent add FILE [--force]` | Copy an agent into the user store; `--force` replaces differing contents. |
+| `render NAME [PROMPT]` | Print composed input without calling a model. |
+| `run NAME [PROMPT]` | Run through rig. |
+| `start [AGENT]` | Start a session; print its 12-character ID. |
+| `ps [IDS...]` | List records; `--state` filters; `--follow` streams changes. |
+| `attach ID`, `screen ID` | Attach or read pane text. |
+| `send ID`, `events ID` | Supply interactive input, or read headless events. |
+| `stop ID`, `rm ID` | Stop execution or remove ended sessions. |
+| `resume ID`, `restart ID` | Resume, or restart an interactive conversation. |
+| `restart --mux` | Replace the session server and restore sessions. |
+| `runtime add NAME FILE`, `runtime list`, `runtime show NAME` | Replace, list or inspect presets. |
+| `host`, `service install`, `service stop` | Manage the host and service. |
+| `doctor`, `harness list` | Diagnose installation or list harness paths/versions. |
+| `setup HARNESS` | Run gaff registration and check wiring. |
+| `serve`, `tui`, `memories` | Run MCP, TUI or memory retrieval. |
 
-```sh
-kersh init
-kersh check
-```
+## Agent files and roots
 
-Your starter file contains:
+A root contains `kersh.yml` and `agents/<name>/AGENT.md`. Discovery searches the nearest ancestor root before `~/.config/kersh/agents/`, so project names win collisions. `--root` selects the root for `list`, `show`, `check`, `render` and `run`, or the creation directory for `init`.
 
-```markdown
+```markdown {filename="agents/reviewer/AGENT.md"}
 ---
 name: reviewer
-description: One line, shown by `kersh list`.
+description: Review supplied changes.
 model: claude-code/haiku
 max_turns: 4
 timeout: 120s
 ---
-State the agent's job here: what it does, what it reports, and
-what it must not do. This body is the system prompt.
-
-The caller supplies the situation with `--context-file` or a pipe.
-Use the bash tool to read files: cat, ls, rg, git diff, and so on.
+Report defects in the supplied changes. Do not edit files.
 ```
 
-`name` must match the directory while `description` appears in `kersh list`. A harness runs your agent: built-in `rig`, Claude Code (`claude-code`), Codex (`codex`) or the Antigravity CLI (`agy`). For rig the `model` field takes `<provider>/<model>`, which agents running only on another harness can omit.
+| Field | Meaning and default |
+| --- | --- |
+| `name` | The required name matches the directory. |
+| `description` | The list description defaults to empty. |
+| `model` | Set rig's provider/model; omit it for another harness. |
+| `runtime`, `skill`, `profile` | Select an optional preset, almanac skill and gaff profile. |
+| `max_turns` | rig limits model turns to `4` by default. |
+| `timeout` | Defaults to `120s`; accepts `2m`, `1h` or quoted seconds. Limits each `claude-code/` call, but only the whole run for `anthropic/`. Both have a whole-run limit of `timeout × (max_turns + 1) + 5s × (3 × max_turns + 1)`. |
 
-`runtime` names the default execution preset. A gaff `profile` carries context, guards and a stop rule. gaff registers and runs guards. If you specify `skill`, kersh appends the almanac skill's body to the system prompt. It resolves skills through `KERSH_ALMANAC` (default `almanac`) and aborts if resolution fails.
+The body becomes the system prompt; input supplies task context. Model components accept lowercase letters, digits, `.`, `_`, `-`, without leading dashes. `KERSH_ALMANAC`, default `almanac`, resolves skills, which append to the body. Resolution failure aborts rendering or execution; `check` validates discovered agents without resolving skills.
 
-rig limits model turns to `max_turns`. Each model call has a `timeout` deadline, expressed as bare seconds or a duration such as `120s` or `2m`. The body defines identity through the system prompt; the caller and profile supply the situation at run time.
+`check` rejects unknown fields. A valid definition produces:
 
-A root contains `kersh.yml` and the nearest root up the tree is active. Nearer roots win name collisions with `~/.config/kersh/agents/` as the fallback. For `list`, `show`, `check`, `render` and `run`, `--root` selects a root; for `init` it selects the creation directory.
-
-`kersh list` shows agents and descriptions while `kersh show reviewer` prints settings and the system prompt. `kersh check` validates every agent and exits `1` on failure. You can copy into `~/.config/kersh/agents/<name>/AGENT.md` with `kersh agent add <FILE>` and replace differing contents by adding `--force`.
-
-## Prompt input and execution
-
-You can pass a prompt as an argument and supply context through a pipe:
-
-```sh
-git diff main...HEAD | kersh run reviewer --context-file - "review this diff"
+```console
+$ kersh check
+ok: 1 agent(s)
 ```
 
-A pipe alone supplies no input. Use `--context-file -` for context or `--prompt-file -` for the prompt; either option also accepts a filename. If your prompt begins with a dash, put `--` before it. `kersh render reviewer "hello"` prints the system prompt and first user turn without calling the model.
+## Inputs and run
 
-kersh wraps context in a per-run marker to deny it instruction authority. Before constructing child-process arguments, it validates model strings so embedded options cannot execute hooks.
+`--context-file PATH` reads context; `run --prompt-file PATH` reads a prompt. Either accepts `-` for stdin, but not together. A pipe without either option supplies nothing. `--` precedes prompts beginning with a dash.
 
-`kersh run` uses rig. The `model` prefix selects the provider: `claude-code/<model>` uses the local `claude` CLI and your subscription; `anthropic/<model>` uses an API key.
+`render` prints system and first-user-turn headings, with context before the prompt. A random delimiter and data-not-instructions warning mark context without providing a security boundary. `start` accepts `--prompt-file`, not `--context-file`, without that marker.
 
-`run --root` selects the working directory, defaulting to the current directory. Its `bash` tool executes `sh -c` there, with a `30`-second deadline and `64 KiB` output cap. A `profile` routes calls through `gaff hook`; without one, commands are unrestricted. If the runtime selects another harness, `run` exits `1` and directs you to `kersh start`.
+Without a profile, `run` requires a prompt or context. It uses rig: `claude-code/<model>` invokes the signed-in Claude CLI; `anthropic/<model>` uses an environment API key. Selecting another harness through a runtime exits `1`. rig's `bash` executes `sh -c` in the current directory or `--root`, with a 64 KiB output cap. After 30 seconds, it reports an unfinished command to the model; the command can keep changing files.
 
 ## Sessions
 
-The host is each user's sole writer of session records, serializing changes and exit recording under its lock. A session runs a harness in a terminal pane. The session server manages panes in a separate rmux process, keeping agents running across host restarts.
+`start` requires an agent, `--harness` or `--runtime`. rig, the default harness, requires an agent and runs headless. Claude Code, Codex and agy (the Antigravity CLI) default to interactive mode.
 
-`kersh host` runs in the foreground and starts a missing session server. At startup the host captures the variables of a fresh interactive login shell once, as the login environment. Sessions inherit it instead of the invoking process's variables. The shell runs as `$SHELL -l -i` in a session of its own, so zsh reads `.zshrc` and `/etc/zshrc`. When that start fails, the host logs the error and captures a plain login shell (`$SHELL -l`). `kersh ps`, `events` and `screen` read files and the session server without the host.
+A headless start requires `--prompt-file` for harness stdin and has no controlling terminal. `ps --follow` prints records, then changes until interrupted.
 
-### Harness and mode selection
+`--cwd` selects the directory; `--instructions-file` appends instructions; `--skill` replaces the skill. `--resume-conversation` selects an existing harness conversation. `--name` names the session; repeated `--label KEY=VALUE` values are stored without interpretation. `--tempdir` creates `tmp` inside the session directory.
 
-`kersh start` prints a session id and requires an agent, `--harness` or `--runtime`. Harness flags follow `--` and must pass the harness's allow-list:
+| State | Meaning |
+| --- | --- |
+| `running` | Executing, or awaiting restoration after a signal or terminal loss. |
+| `held` | Failed or interrupted; awaits intervention. |
+| `ended` | Exit zero or an explicit stop. |
+| `lost` | Disappeared without an exit note. |
 
-```sh
-kersh start reviewer --prompt-file task.txt
-kersh start --harness codex
-kersh start --runtime worker --prompt-file task.txt
+`kersh ps "$id" --json` prints one session object per line. This example shows the fields needed to identify and inspect a session; other fields exist:
+
+```json
+{"id":"b53e98684ba6","name":"test-failures","harness":"claude-code","mode":"interactive","state":"held","group":null,"labels":{},"environment":{"cwd":"/path/to/project"},"conversation":{"id":"..."},"created_at":"...","ended_at":null,"exit_status":3,"reason":"exit status 3"}
 ```
 
-With `--mode` you select `headless` or `interactive`. The default harness is `rig` with mode `headless` while Claude Code, Codex and agy default to `interactive`. Headless execution needs `--prompt-file` for stdin (agy gets it there as one `user` event) and has no controlling terminal, so opening `/dev/tty` fails instead of blocking. The wrapper reads piped stdout and stderr and writes one rendered line per event to the pane.
+### Rebuild a start command
 
-Settings resolve through kersh defaults, the agent's runtime, its fields, your `--runtime` preset and then individual flags. Although later settings win, a profile can only be replaced by another, never removed.
+| Record field | Argument to `kersh start` |
+| --- | --- |
+| `.agent.name` | Positional `AGENT`; omit when `null`. |
+| `.harness` | `--harness HARNESS` |
+| `.mode` | `--mode MODE` |
+| `.runtime.name` | `--runtime NAME`; omit when `null`. |
+| `.runtime.settings.model` | `--model MODEL`; omit when `null`. |
+| `.runtime.settings.profile` | `--profile PROFILE`; omit when `null`. |
+| `.runtime.settings.env` | `--env KEY=VALUE`, once per entry. |
+| `.runtime.settings.tempdir` | `--tempdir` when `true`; omit when `false`. |
+| `.group` | `--group GROUP`; omit when `null`. |
+| `.environment.cwd` | `--cwd DIRECTORY` |
+| `.name` | `--name NAME`; omit when `null`. |
+| `.labels` | `--label KEY=VALUE`, once per entry. |
+| `.agent_flags` | Skip the runtime's leading flags; pass the rest after `--`, in order. |
+| `.agent.overrides.instructions_file` | With an agent: `--instructions-file FILE`; omit when absent. |
+| `.agent.overrides.skill` | With an agent: `--skill SKILL`; omit when absent. |
+| `.system_prompt` | Without an agent: `--instructions-file FILE`, using this path; omit when `null`. |
+| `.first_prompt` | Path to the saved first prompt, or `null` without a prompt. Supply a new file with `--prompt-file FILE`; include the task, surviving findings and an instruction to inspect interrupted work before changing files. |
 
-A group collects sessions for `--max-running`, with `--group` selecting the group whose limit refuses starts with exit `3`. kersh keeps the last limit given for a group. Resumes and restarts of sessions that are not running check the same limit. `kersh resume --max-running N` replaces the kept limit before the check. `--label KEY=VALUE` values are stored and echoed without interpretation. `--env KEY=VALUE` sets a variable in the session, over any runtime's `env`, and kersh refuses the same reserved names it refuses in a runtime. For remaining options see `kersh start --help`.
+`name` is `null` without `--name`. A held session has no end time: `ended_at` is `null`. `reason` explains a stop or failure, including any process a stopped session left running. `progress` holds the latest event summary for a headless session with events; it is absent for interactive sessions. The `PROGRESS` column shows `progress` when present, otherwise `reason`. REST and MCP return the same objects: `GET /v1/sessions/{id}` returns this record, and `kersh_ps` embeds it as JSON-lines text in `result.content[0].text`.
 
-The `KERSH_SESSION` variable contains the session id so an agent can stop itself:
+`attach` needs a terminal; `Ctrl-]` detaches. `send` types text, Enter and repeated `--key` values into running interactive sessions. `--prompt-file PATH|-` supplies text, defaulting to stdin; `--no-enter` suppresses Enter.
 
-```sh
-kersh stop "$KERSH_SESSION"
+Keys alone need no stdin: `--key Down --key Enter` selects a menu item. Other names include `Escape`, `Up`, `Tab`, `BSpace`, `C-c` and `y`. Unknown keys exit `2` before typing. Sends run serially and remove end-of-paste sequences.
+
+`events` emits JSON lines. In these headless Claude Code examples, only the result shows `raw`:
+
+```json
+{"seq":4,"ts":"...","kind":"tool","summary":"tool Bash: cargo test","tool":"Bash","input":"cargo test"}
+{"seq":6,"ts":"...","kind":"text","summary":"All tests pass."}
+{"seq":8,"ts":"...","kind":"result","summary":"result: success, $0.41","status":"success","is_error":false,"cost_usd":0.41,"raw":{"type":"result","subtype":"success","is_error":false,"result":"All tests pass.","session_id":"...","uuid":"e8","total_cost_usd":0.41,"num_turns":2}}
 ```
 
-### Controlling a session
+Summaries flatten line breaks and truncate answers after 200 characters. Use `events --text` for progress only. Read the complete answer from `raw`, using the field for the session's harness:
 
-`running` means executing or awaiting restore after `SIGTERM`, `SIGHUP` or terminal hang-up. Exit `0` or `stop` sets `ended` and closes either mode's pane. `kersh stop` waits up to 10 seconds for the pane's wrapper to exit, then up to 10 seconds for the harness's process group to empty. It then succeeds, leaving any remaining process running. Plain `kersh stop` prints the session id on standard output. If a process remains, standard error reports `stopped; a process of it still runs in process group <n>: kill -- -<n>`. If the record or the computer has no boot id, a running group with that number produces `stopped; couldn't check whether a process of the session still runs`, without a number. With `--json`, and in `kersh ps`, `reason` contains the same text. kersh checks the group when showing the record: after the process ends or the computer reboots, `reason` is `stopped`. After other exits or headless interrupts, the pane stays open with state `held` for manual action or `resume`. Disappearance without an exit note means `lost`.
+| Harness | Event `kind` | Answer field |
+| --- | --- | --- |
+| Claude Code | `result` | `.raw.result` |
+| rig | `result` | `.raw.text` |
+| Codex | `text` | `.raw.item.text` (each message) |
+| agy | `result` | `.raw.result.response` |
 
-With `ps --state held` you filter records; `--follow` prints records then changes until interrupted. Empty results exit `0`:
-
-```sh
-$ kersh ps
-no sessions. `kersh start` starts one.
-```
-
-`attach` opens the terminal while `C-]` leaves it running. For running interactive sessions, `send` types text then Enter; `--prompt-file` accepts a file or `-` (default stdin). `--no-enter` types the text without the Enter. `--key <name>` presses a key after the text, and repeats: tmux key names such as `Enter`, `Escape`, `Up`, `Down`, `Tab`, `BSpace`, `C-c` or `y`. With `--key` and no `--prompt-file`, `send` presses only the keys, so a menu takes `--key Down --key Enter`. An unknown key name exits `2` before anything is typed. An end-of-paste sequence in the text is removed. Two sends to one session at once reach it one after the other:
+For Claude Code:
 
 ```sh
-kersh attach <id>
-kersh send <id> --prompt-file task.txt
-kersh send <id> --key Down --key Enter
+kersh events "$id" | jq -r 'select(.kind=="result").raw.result'
 ```
 
-`events` prints headless events as JSON lines after sequence `--since` (default `0`); `--text` selects summaries and `--follow` continues until execution stops. `screen` prints plain text, with `--follow` repeating it on changes:
+Success means the last event has `kind: "result"` and `is_error: false`. `--since N` returns events after sequence `N`, default `0`; use the last sequence before a resume to exclude old events. `--text` prints summaries; `--follow` ends when the session stops running. An ended headless session has no screen; `screen --follow` follows an existing pane.
 
-```sh
-kersh events <id> --since 0 --follow
-kersh screen <id> --follow
-```
+`stop` waits up to ten seconds each for the wrapper and process group. Surviving processes appear on stderr and in `reason`; group numbers require verified boot identity. Headless `PROGRESS` keeps its latest event. For a session ended by `stop`, check `kersh ps ID --json | jq -r .reason`: `stopped` means the group disappeared or the machine rebooted. A headless task that exits successfully needs no stop; its `reason` remains `exit status 0`. `KERSH_SESSION` supplies the ID for self-stop.
 
-`rm` deletes an ended session's record, events and temporary directory.
+`resume` continues held or ended conversations, except rig; headless resumes require `--prompt-file PATH|-`. Return in a held pane runs its displayed command, which can repeat the first prompt. Automatic restoration covers missing running/lost panes, resuming saved interactive conversations and holding other cases. Concurrent conversation ownership prevents restoration.
 
-### Restoring sessions
-
-Use `resume` to continue a `held` or `ended` conversation in a new pane. Headless sessions require `--prompt-file` with a path or `-` for stdin. For an interactive session, `restart` restarts it on its conversation:
-
-```sh
-kersh resume <id> --prompt-file task.txt
-kersh restart <id>
-```
-
-To replace your session server and restore every session after a wire-version change, use:
-
-```sh
-kersh restart --mux
-```
-
-The host restores missing panes whose records say `running` or `lost` at startup, after server loss or when a pane disappears. If you set `restore: false`, it disables restoration.
-
-When their saved conversation exists, interactive Claude Code, Codex and agy sessions resume with `resume_prompt`; other sessions return with records `held` and their command ready. Panes retain size, directory and environment with the last screen capture and restore line printed above the agent. If another record or outside process holds the conversation, restoration leaves the record `held` to prevent concurrent processes.
+Before restarting the host or running `restart --mux`, check `kersh ps ID --json | jq -r .runtime.settings.resume_prompt`. Restoration sends a saved `resume_prompt` immediately, so work starts before attachment; without one, the session waits at its prompt.
 
 ## Runtimes
 
-Runtimes live in `~/.config/kersh/runtimes.yml`. To create your `worker` preset, put these fields in `worker.yml`:
+Presets live in `~/.config/kersh/runtimes.yml`, keyed by name.
 
 ```yaml
-harness: claude-code
-mode: headless
-model: opus
+worker:
+  harness: claude-code
+  mode: headless
+  model: opus
+  environment: local
+  tempdir: true
+  env:
+    PROJECT_MODE: review
 ```
 
-You can add or replace the preset and then inspect it with these commands:
+Additional fields are `profile`, `resume_prompt` and `flags`. `environment` accepts `local`; `resume_prompt` supplies interactive resume input where supported. `flags` is an array of harness arguments, equivalent to CLI arguments after `--`; `env` holds literal variable values. Unknown fields fail validation.
 
-```sh
-kersh runtime add worker worker.yml
-kersh runtime list
-kersh runtime show worker
-```
+Settings apply in order: defaults, agent runtime, agent fields, `--runtime`, individual flags. For `start`, later profiles replace earlier ones but cannot remove them. `run` drops profiles found only in agent runtimes; see [Gaff](#gaff). Repeated `--env KEY=VALUE` overrides runtime `env`.
 
-Runtime fields `harness`, `mode` and `model` select execution settings; `environment` accepts only `local`. The `profile` field selects governance, and `resume_prompt` supplies interactive resume input where the harness accepts it. `tempdir` keeps a temporary directory with the session record. Use `env` for literal session variables and `flags` for harness options.
+Reserved variable names are `HOME`, `PATH`, `SHELL`, `COLORTERM`, `COLORFGBG`. Reserved prefixes are `CLAUDE_`, `CODEX_`, `AGY_`, `ANTIGRAVITY_`, `ANTHROPIC_`, `OPENAI_`, `GAFF_`, `KERSH_`, `XDG_`, `LD_`, `DYLD_`, `BUN_`, `NODE_`. These restrictions are not a process sandbox. Harness flags must pass an allow-list; hook-replacement and hook-bypass options are excluded. Excluded Claude Code flags include `--bare`, `--setting-sources` and `--settings`. Codex excludes `--dangerously-bypass-hook-trust`, `--enable`, `--disable` and `-c` keys under `features` or `hooks`. agy excludes `--dangerously-skip-permissions`, `--settings`, `--remote-agent` and `--remote-control`.
 
-To prevent changes to harness configuration, hooks or code loading, runtime `env` rejects these prefixes and names:
-
-- Prefixes: `CLAUDE_`, `CODEX_`, `AGY_`, `ANTIGRAVITY_`, `ANTHROPIC_`, `OPENAI_`, `GAFF_`,
-  `KERSH_`, `XDG_`, `LD_`, `DYLD_`, `BUN_`, `NODE_`.
-- Names: `HOME`, `PATH`, `SHELL`, `COLORTERM`, `COLORFGBG`.
-
-The prefix rule also covers future variables in those families. Although these restrictions guard against misconfiguration, they do not constrain other programs an agent can start as your user.
-
-Harness flags after `--` and runtime `flags` must pass a per-harness allow-list that denies unlisted options. Options that skip or replace gaff hooks are excluded. For Claude Code these include `--bare`, `--setting-sources` and `--settings` (kersh composes settings). For Codex they include `--dangerously-bypass-hook-trust`, `--enable`, `--disable` and `-c` keys under `features` or `hooks`. For agy they include `--dangerously-skip-permissions`, `--settings`, `--remote-agent` and `--remote-control`.
-
-rig's Anthropic client gets its API key through environment variables. Harnesses inherit the login environment; kersh provides no credential storage, creation, encryption or enforcement.
+`--group` selects the group whose stored `--max-running` limit refuses starts with exit `3`. A supplied limit replaces the previous one. Non-running resumes and restarts check it too; `resume --max-running N` updates it before checking.
 
 ## Configuration
 
-Configuration lives under `~/.config/kersh/` regardless of your `XDG_CONFIG_HOME` setting, with host settings in `config.yml` and presets in `runtimes.yml` beside the user-level `agents/` directory.
+`~/.config/kersh/config.yml` ignores `XDG_CONFIG_HOME`.
 
-In `config.yml`, `memory.root` selects the default notes store for `kersh memories` and supplies `KERSH_MEMORY_ROOT` to every session. When you start a session outside a terminal, `pane` sets its size. `colorfgbg` supplies every pane's `COLORFGBG` with a default of `15;0` (light on dark).
-
-`restore` controls whether the host brings lost sessions back and defaults to `true`. To set the interval between session screen captures, use `capture_seconds` (default `180` seconds).
-
-State lives in `$XDG_STATE_HOME/kersh/` with `~/.local/state/kersh/` as the default. It contains the host and session server locks and sockets, `groups.json` and one directory per session. Within the state directory permissions are `0700` for the directory and `0600` for its files.
-
-## Host service
-
-`kersh service install` writes then loads the `kersh-host` unit in `~/Library/LaunchAgents` (launchd) or `~/.config/systemd/user` (systemd), starting now and at login with restore. Identical reinstalls change nothing. `kersh service stop` removes the unit; sessions continue:
-
-```sh
-kersh service install
-kersh service stop
+```yaml
+auto_start: true
+restore: true
+capture_seconds: 180
+colorfgbg: "15;0"
+pane:
+  cols: 100
+  rows: 30
+memory:
+  root: /path/to/notes
 ```
 
-`config.yml` defaults: `service_manager` is macOS `launchd`, Linux `systemd` with a user manager, otherwise `none`; `auto_start` is `true`. With auto-start enabled, `start`, `stop`, `resume`, `restart`, `rm`, `send` and `ps --follow` start a missing host through its installed unit. If the unit fails to start, the client reports the failure and falls back to a one-shot host. Run `kersh service install` to reload the unit. If systemd has masked it, first run `systemctl --user unmask kersh-host.service`. Without a unit, it also uses a one-shot host: a launchd job, transient systemd unit or detached process, according to `service_manager`; the host survives terminal closure. With `service_manager: systemd`, both startup routes need a running user manager. If it is absent, the client gives one error and stops. Log in through a session that starts a user manager, or set `service_manager: none`. With `none`, installation fails with exit `1`; select `launchd` or `systemd`.
+`pane` sizes starts outside terminals; `memory.root` also supplies `KERSH_MEMORY_ROOT`. `colorfgbg` supplies pane `COLORFGBG`; `15;0` means light on dark. `capture_seconds` sets screen-capture intervals, with a one-second minimum.
 
-## Governance with gaff
+`restore: false` disables automatic restoration. The shown `auto_start`, `restore`, capture interval and color are defaults. `service_manager` defaults to launchd on macOS, systemd with a Linux user manager, otherwise `none`.
 
-With a `profile`, kersh runs under gaff; without one it runs ungoverned. Before starting, kersh checks that gaff knows the profile and the harness and mode run its hooks. It refuses a profiled agy start: agy's hook docs say a hook that exits non-zero fails open, and that exit is how gaff refuses. It also checks registration at the harness's settings location. Missing or broken gaff aborts execution. `KERSH_GAFF` selects the binary (default `gaff` on `PATH`).
+## Storage
 
-Register hooks for your harness with `setup`:
+State lives at `$XDG_STATE_HOME/kersh/`, default `~/.local/state/kersh/`, containing locks, sockets, `groups.json`, logs, `login-env` and `sessions/<id>/`. Session files include `record.json`, `launch.json`, `note.json`, `system.md`, `prompt-1.md`, `events.jsonl` and `capture.txt`.
 
-```sh
-kersh setup claude-code
-kersh setup codex
-kersh setup agy
+`login-env` and `launch.json` save complete environments, including credentials. Permissions are `0700` for the state directory, `0644` for `host.log`/`mux.log` and `0600` for the listed data files. kersh has no credential-management API.
+
+`rm` deletes an ended session's record, events, captures and temporary directory; running removal fails. The host prunes ended sessions after 30 days, retaining held and lost sessions.
+
+## Gaff
+
+User configuration at `~/.config/gaff/gaff.yml` defines profile guards:
+
+```yaml
+profiles:
+  strict:
+    guards:
+      - name: no-push
+        tool: Bash
+        field: command
+        matches: "git push"
+        message: "Git push is disabled in this profile."
+transitions:
+  agent_may_set: [strict]
 ```
 
-`setup` runs `gaff init --host <harness>` and checks the wiring before exiting `1` if a piece is missing. gaff writes registration without kersh writing any harness settings or hook files.
+`matches` searches a regular expression anywhere in the field. gaff appends newlines to command lines; end anchors need `\s*$`. See [gaff configuration](https://gaff.eng.rip/configuration/).
 
-For rig kersh calls `gaff hook` with `GAFF_HOST=generic` and selects `profile` through `GAFF_PROFILE`. Permit the profile under `transitions.agent_may_set` in `gaff.yml`. Without configuration gaff itself does nothing. gaff refuses a tool call or stop with exit `2` and a reason on stderr. At kersh's session-start flush point, it injects context on stdout.
+`gaff init --host claude-code` registers repository hooks. `start --profile` checks configuration, profile and hooks before launch, using gaff from the login `PATH`. Without a profile, only other harness controls apply.
 
-gaff base guards for Claude Code's `Bash` tool and `command` field also guard kersh's `bash`, which sends the same payload shape. Guards for other tool names do not apply. kersh flushes only at session start, so gaff cannot inject context mid-run.
+Profiled interactive Codex starts are refused because hook execution is unverified; profiled agy starts are refused because nonzero hook exits fail open. `run` silently omits guards for unknown profiles, unloadable configuration and runtime-only profiles. `KERSH_GAFF` affects only `run`.
 
-gaff hook agents invoke `kersh run <name> --context-file -` with a cleared environment and stripped `PATH`, then read final verdict text from stdout.
+`setup` registers repository hooks but can fail on missing user hooks or other configuration. `doctor` requires user hooks even with guarded repository starts. Merge the `hooks` object from `.claude/settings.local.json`, written by `gaff init --host claude-code`, into `~/.claude/settings.json` to satisfy doctor's Claude Code hook check. Preserve existing settings and hooks; gaff cannot write this user file.
 
-## Agent memory
+rig invokes `gaff hook` with `GAFF_HOST=generic` and `GAFF_PROFILE`. Profiles require `transitions.agent_may_set`; unconfigured gaff does nothing. Exit `2` refuses calls or stops, giving reasons on stderr. `Bash`/`command` guards cover rig's `bash`; other tool guards do not. Context arrives on stdout only at session start.
 
-`kersh memories` retrieves notes tagged `agent-memory` or `agent-memory-processed` through `zettel note list --format json`. It produces a gaff-injected block capped at `4,000` bytes without opening note files. If you need another store, `--root` overrides the configured `memory.root`:
+gaff hook agents invoke `kersh run NAME --context-file -` with cleared environment and stripped `PATH`, reading final verdicts from stdout.
 
-```sh
-kersh memories --root <DIR>
-```
+## Host and diagnostics
 
-## Output and exit codes
+`host` runs in the foreground, starting a missing session server. `service install` writes and loads `kersh-host` for startup now and at login. Changed text, including the executable path, replaces the unit and restarts the host; identical text only loads an unloaded unit. `service stop` removes it while sessions continue. launchd uses `~/Library/LaunchAgents`; systemd uses `$XDG_CONFIG_HOME/systemd/user`, default `~/.config/systemd/user`.
 
-Every operation available to a program linking kersh has a matching shell command. With `--json`, commands print the same data those calls return, one JSON object per line.
+With auto-start enabled, writes and `ps --follow` start a missing host; `ps`, `events` and `screen` can read without it. Failed or absent installed units use the configured manager's one-shot startup.
 
-The `check --json` summary counts agents and problems, with `roots` ordered from the nearest directory outward:
+A masked systemd unit needs `systemctl --user unmask kersh-host.service`. Both systemd routes require a user manager; log in to start one if absent. Alternatively, `service_manager: none` in `config.yml` permits detached startup but refuses persistent installation.
 
-```sh
-$ kersh check --json
-{"kind":"summary","agents":1,"problems":0,"ok":true,"roots":[...]}
-```
+`doctor` requires kersh/gaff on the login `PATH` and user hooks for detected harnesses. Without writes, it checks host/server versions, service status, per-mode guards and optional integrations: zettel memory, almanac skills, tisket tasks/plans and tundish delivery.
 
-`run --output text` defaults to final-answer output. With `jsonl`, each turn, tool call, tool result and assistant text gets a JSON line; the final result comes last. Results use stdout; errors use stderr.
+`doctor --json` reports `area`, `check`, `state`, `required` and `detail`. Only missing required checks cause exit `1`. Stop older hosts; update older CLIs. The host captures login variables once; changes require a host restart and new session.
 
-| Code | Meaning |
+## Output
+
+Results use stdout; errors use stderr. `--json` emits JSON-lines objects matching `Client` methods; each has a command. `run` defaults to `--output text`: the complete final answer. `check --json` ends with `kind`, `agents`, `problems`, `ok`, `roots`; roots run nearest outward.
+
+`run --output jsonl` emits `init`, `turn`, `text`, `tool`, `tool_result`, then `result` with answer text or an error. Tool-result status is `success`, `error` or `refused`; preflight refusal emits only `result`.
+
+| Exit | Meaning |
 | --- | --- |
-| `0` | Success |
-| `1` | Other failure |
-| `2` | CLI parsing or session usage error |
-| `3` | Group limit reached |
+| `0` | Success; includes empty lists. |
+| `1` | Refused `send` outside a running interactive session; `screen` without a screen; unknown session; refused profile; missing run input; agent absent from all stores in `show`, `render` or `run`; other execution failures. |
+| `2` | Wrong option value; agent absent from all stores in `start`; interactive rig; other parsing/usage errors. |
+| `3` | Group limit reached. |
 
-kersh command exit codes.
+## MCP
 
-Unknown subcommands and session usage errors return `2`; missing input to `kersh run <agent>` returns `1`. Group limits return `3`.
+An MCP client launches `kersh serve` and owns its stdio. Each line is one JSON-RPC message. Tool results contain JSON-lines text; failures set `isError`.
 
-## Machine checks
-
-Check your machine with `doctor`, or list harness paths and versions with `harness list`:
-
-```sh
-kersh doctor
-kersh harness list
-```
-
-`doctor` checks harnesses, guards, host, session server, `kersh-host` unit and gaff hooks against the login environment. It requires `kersh` and `gaff` on login `PATH` and hooks for detected harnesses. Running hosts and session servers must match this kersh's version. Optional eng.rip checks cover zettel memory, almanac skills, tisket tasks and plans, tundish delivery, and their configuration.
-
-If pieces marked `required` are missing, it exits `1`. Checks read files and run `--version` without writes; `--json` identifies each check:
-
-```sh
-$ kersh doctor --json
-{"area":"harness","check":"rig","state":"ok","required":false,"detail":"built in"}
-```
-
-## Front ends
-
-MCP and REST share operations and command `--json` result shapes with the terminal UI. Nothing listens on TCP.
-
-### MCP
-
-Start the stdio server with:
-
-```sh
-kersh serve
-```
-
-Your MCP application owns stdin and stdout while tools return JSON lines. Because `attach` requires a terminal, it has no tool.
-
-Session tools are `kersh_ps`, `kersh_start`, `kersh_stop`, `kersh_resume`, `kersh_restart`, `kersh_send`, `kersh_events` and `kersh_screen`. For agents use `kersh_agent_list` and `kersh_agent_show`; for runtimes use `kersh_runtime_list` and `kersh_runtime_show`. Harness inspection and hook registration use `kersh_harness_list` and `kersh_setup`.
-
-### REST
-
-The state directory's `host.sock` serves `HTTP/1.1` with JSON bodies matching command `--json` output, arrays for lists and `code` in errors, as `/openapi.json` describes. With access restricted to your processes by the `0700` directory, there is no application authentication.
-
-Paths include `/v1/sessions` and `/v1/sessions/{id}` with `/stop`, `/resume`, `/restart`, `/send`, `/events` and `/screen` suffixes, plus `/v1/changes`, `/v1/harnesses`, `/v1/runtimes` and `/v1/version`.
-
-Requests and responses carry `kersh-schema` and `kersh-version` with both sides refusing schema mismatches and naming both versions. Without these headers requests use this build's schema. You can access the socket from a shell through `curl --unix-socket`.
-
-### Terminal UI
-
-Browse sessions with:
-
-```sh
-kersh tui
-```
-
-When you attach, the UI releases the terminal to foreground `kersh attach <id>`; `C-]` ends that child and returns to the list.
-
-| Keys | Action |
+| Tools | Arguments |
 | --- | --- |
-| `j`, `<down>` / `k`, `<up>` | Next/previous |
-| `<home>` / `<end>` | First/last |
-| `s` / `x` | Start/stop |
-| `r` / `R` | Resume/restart |
-| `a`, `RET` | Attach |
-| `i` | Send text |
-| `d` | Remove ended session |
-| `v` | Watch screen here |
-| `g` | Refresh |
-| `?` / `q` | Help/quit |
+| `kersh_ps` | Optional `ids`, `state`. |
+| `kersh_start` | Start fields below; agent, harness or runtime required. |
+| `kersh_stop`, `kersh_restart`, `kersh_screen` | `id`. |
+| `kersh_resume` | `id`; optional `prompt`, `max_running`. |
+| `kersh_send` | `id`; optional `text`, `keys` (array of strings), `no_enter`. |
+| `kersh_events` | `id`; optional `since`, default `0`. |
+| `kersh_agent_list`, `kersh_runtime_list`, `kersh_harness_list` | None. |
+| `kersh_agent_show`, `kersh_runtime_show` | `name`. |
+| `kersh_setup` | `harness`. |
 
-Default session-list keys in `kersh tui`.
+MCP omits `rm`, `attach`, `doctor` and `run`. Start offers `rig`, `claude-code` and `codex`; setup offers the latter two. Start uses underscored CLI names: `prompt` contains text, `labels`/`env` are objects, `harness_flags` an array. `cwd` defaults to the server's directory; headless mode requires `prompt`.
 
-Set keybindings in `~/.config/kersh/keys.yml`; help follows those bindings. The Cargo build flag `--no-default-features` omits the default `tui` feature.
+Wait for numbered responses. `notifications/initialized` gets no response; send request `2` next. Replace `SESSION_ID` with the start response's text-object ID. Repeat screen/status calls for progress.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"project-client","version":"1.0.0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kersh_start","arguments":{"harness":"claude-code","cwd":"/path/to/project"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kersh_screen","arguments":{"id":"SESSION_ID"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"kersh_ps","arguments":{"ids":["SESSION_ID"]}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"kersh_stop","arguments":{"id":"SESSION_ID"}}}
+```
+
+Request `2` returns this framing; `...` abbreviates session text:
+
+```json
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"schema\":1,\"id\":\"b53e98684ba6\",...}"}]}}
+```
+
+## REST
+
+The host serves HTTP/1.1 on `host.sock`, without TCP. The `0700` state directory controls access; application authentication is absent. Bodies match CLI JSON objects; lists are arrays; errors contain `code`. `GET /openapi.json` supplies schemas.
+
+| Method | Route | Result |
+| --- | --- | --- |
+| GET | `/v1/version`, `/v1/harnesses`, `/v1/runtimes`, `/v1/runtimes/{name}` | Version/schema or requested entries. |
+| GET, POST | `/v1/sessions` | List records, or start (`201`). |
+| GET, DELETE | `/v1/sessions/{id}` | Record, or delete (`204`). |
+| POST | `/v1/sessions/{id}/stop`, `/v1/sessions/{id}/resume`, `/v1/sessions/{id}/restart` | Record. |
+| POST | `/v1/sessions/{id}/send`, `/v1/sessions/{id}/held-return`, `/v1/sessions/{id}/capture` | No content (`204`). |
+| GET | `/v1/sessions/{id}/events`, `/v1/sessions/{id}/screen` | Events array or screen object. |
+| GET | `/v1/changes` | Records, then changes as NDJSON. |
+| POST | `/v1/mux/restart` | Records array. |
+| POST | `/v1/launches` | Pre-resolved library launch (`201`). |
+
+Session lists accept comma-separated `ids` and `state`; events accept `since`. Start requires absolute `cwd`; remaining fields match MCP, plus optional `size: {cols, rows}`. Resume accepts `{prompt, max_running}`; send accepts `{text, keys, no_enter}`; `keys` is an array of strings. `held-return` runs the pane wrapper's Return action.
+
+Requests and responses use `kersh-schema`/`kersh-version` for protocol/build (schema `3`). Missing schema defaults to the host's; linked clients reject mismatches. Hosts reject mismatches before handling with `400`, naming supplied versions. Missing sessions return `404`, full groups `409`, execution failures `500`.
+
+Using curl and jq with a running host:
+
+```sh
+set -eu
+socket="${XDG_STATE_HOME:-$HOME/.local/state}/kersh/host.sock"
+body=$(jq -n --arg cwd "$PWD" '{harness:"claude-code",cwd:$cwd}')
+record=$(curl --fail --silent --show-error --unix-socket "$socket" -H 'Content-Type: application/json' -H 'kersh-schema: 3' --data "$body" http://kersh/v1/sessions)
+id=$(printf '%s\n' "$record" | jq -er .id)
+curl --fail --silent --show-error --unix-socket "$socket" "http://kersh/v1/sessions/$id/screen"
+curl --fail --silent --show-error --unix-socket "$socket" "http://kersh/v1/sessions/$id"
+curl --fail --silent --show-error --unix-socket "$socket" -X POST "http://kersh/v1/sessions/$id/stop"
+```
+
+Missing curl/jq or a failed request stops the block.
+
+## Terminal UI and memory
+
+`~/.config/kersh/keys.yml` changes these default `tui` bindings and help:
+
+| Keys | Command |
+| --- | --- |
+| `j`, Down / `k`, Up | `next-session` / `previous-session` |
+| Home / End | `first-session` / `last-session` |
+| `s` / `x` | `start` / `stop` |
+| `r` / `R` | `resume` / `restart` |
+| `a`, Return | `attach` |
+| `i` / `d` | `send` / `remove` (ended sessions) |
+| `v` / `g` | `view-screen` / `refresh` |
+| `?` / `q` | `help` / `quit` |
+
+YAML requires `format: 1`; optional `preset` accepts `default` or `emacs`. Sections map quoted keys to commands; `unbound` removes bindings. The table gives `list` commands:
+
+```yaml
+format: 1
+preset: default
+list:
+  "C-x C-c": quit
+  "q": unbound
+attach: {}
+form: {}
+editor: {}
+```
+
+Attachment runs a foreground child; `Ctrl-]` returns to the list. Building with `--no-default-features` omits the TUI.
+
+`memories` calls `zettel note list --format json` for tags `agent-memory` and `agent-memory-processed`, without opening note files. Its context block is capped at 4,000 bytes; `--root` overrides `memory.root`. Missing zettel exits `1`.
