@@ -5,7 +5,7 @@ type: how-to
 -->
 # Guard a session
 
-Configure a profile that refuses `git push` through Claude Code's `Bash` tool and lets `pwd` through; kersh refuses profiles for interactive Codex and for agy. This guards tool calls; it does not isolate processes or block other tools.
+Configure a profile that refuses `git push` through Claude Code's `Bash` tool and lets `pwd` through. kersh refuses profiles for interactive Codex and for agy. This guards tool calls; it does not isolate processes or block other tools.
 
 You need a Git repository, kersh, signed-in Claude Code and gaff on your login `PATH`. If you just added gaff to that `PATH`, [restart the host](how-to-refresh-the-environment.md) first. Use another profile name if `strict` already exists. Merge the following entries into `~/.config/gaff/gaff.yml`, preserving existing profiles, transitions and guards. Guard definitions belong in user configuration.
 

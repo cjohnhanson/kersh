@@ -51,7 +51,7 @@ Report defects in the supplied changes. Do not edit files.
 | `model` | Set rig's provider/model; omit it for another harness. |
 | `runtime`, `skill`, `profile` | Select an optional preset, almanac skill and gaff profile. |
 | `max_turns` | rig limits model turns to `4` by default. |
-| `timeout` | The per-call deadline defaults to `120s`; it accepts `2m`, `1h` or quoted seconds. |
+| `timeout` | Defaults to `120s`; accepts `2m`, `1h` or quoted seconds. Limits each `claude-code/` call, but only the whole run for `anthropic/`. Both have a whole-run limit of `timeout × (max_turns + 1) + 5s × (3 × max_turns + 1)`. |
 
 The body becomes the system prompt; input supplies task context. Model components accept lowercase letters, digits, `.`, `_`, `-`, without leading dashes. `KERSH_ALMANAC`, default `almanac`, resolves skills, which append to the body. Resolution failure aborts rendering or execution; `check` validates discovered agents without resolving skills.
 
@@ -68,7 +68,7 @@ ok: 1 agent(s)
 
 `render` prints system and first-user-turn headings, with context before the prompt. A random delimiter and data-not-instructions warning mark context without providing a security boundary. `start` accepts `--prompt-file`, not `--context-file`, without that marker.
 
-Without a profile, `run` requires a prompt or context. It uses rig: `claude-code/<model>` invokes the signed-in Claude CLI; `anthropic/<model>` uses an environment API key. Selecting another harness through a runtime exits `1`. rig's `bash` executes `sh -c` in the current directory or `--root`, with a 30-second deadline and 64 KiB output cap.
+Without a profile, `run` requires a prompt or context. It uses rig: `claude-code/<model>` invokes the signed-in Claude CLI; `anthropic/<model>` uses an environment API key. Selecting another harness through a runtime exits `1`. rig's `bash` executes `sh -c` in the current directory or `--root`, with a 64 KiB output cap. After 30 seconds, it reports an unfinished command to the model; the command can keep changing files.
 
 ## Sessions
 

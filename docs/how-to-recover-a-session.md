@@ -135,24 +135,44 @@ The first prompt is in `<state directory>/sessions/ID/prompt-1.md`; see [Storage
 Read the task and findings below. Explain your understanding and propose a plan. Make no changes. Wait for my instruction to continue.
 ```
 
-For a conversational harness, start interactive to judge its plan, even if the old mode was headless:
+Start with the saved mode:
 
 ```sh
-replacement=$(kersh start AGENT --profile PROFILE --group GROUP --harness HARNESS --mode interactive --cwd DIRECTORY --prompt-file recover-plan.txt)
+replacement=$(kersh start AGENT --profile PROFILE --group GROUP --harness HARNESS --mode MODE --cwd DIRECTORY --prompt-file recover-plan.txt)
+```
+
+If the saved mode is interactive, attach and judge the plan:
+
+```sh
 kersh attach "$replacement"
 ```
 
-After reviewing the plan, detach and continue:
+Press `Ctrl-]` to detach, then continue:
 
 ```sh
 printf '%s\n' 'Continue with the plan.' | kersh send "$replacement"
 ```
 
-rig requires its saved agent and headless mode; review its plan through events:
+If the saved mode is headless, wait for completion and read the plan from the [answer field for your harness](kersh.md#sessions):
 
 ```sh
-replacement=$(kersh start AGENT --profile PROFILE --group GROUP --harness rig --mode headless --cwd DIRECTORY --prompt-file recover-plan.txt)
-kersh events "$replacement" --follow | jq -r 'select(.kind=="result").raw.text'
+kersh events "$replacement" --follow
 ```
 
-rig cannot resume or receive `send`. Start another headless session with those settings and a new prompt containing the task, findings and approved plan.
+After approving the plan, write `continue.txt`. For rig, append the task, findings and approved plan.
+
+```text {filename="continue.txt"}
+Continue with the approved plan.
+```
+
+For Claude Code, Codex or agy, continue with:
+
+```sh
+kersh resume "$replacement" --prompt-file continue.txt
+```
+
+rig cannot resume or receive `send`. Start another headless session with the saved settings:
+
+```sh
+replacement=$(kersh start AGENT --profile PROFILE --group GROUP --harness rig --mode headless --cwd DIRECTORY --prompt-file continue.txt)
+```
