@@ -229,8 +229,8 @@ Results use stdout; errors use stderr. `--json` emits JSON-lines objects matchin
 | Exit | Meaning |
 | --- | --- |
 | `0` | Success; includes empty lists. |
-| `1` | Refused `send` outside a running interactive session; `screen` without a screen; unknown session; refused profile; missing run input; other execution failures. |
-| `2` | Wrong option value; agent absent from all stores; interactive rig; other parsing/usage errors. |
+| `1` | Refused `send` outside a running interactive session; `screen` without a screen; unknown session; refused profile; missing run input; agent absent from all stores in `show`, `render` or `run`; other execution failures. |
+| `2` | Wrong option value; agent absent from all stores in `start`; interactive rig; other parsing/usage errors. |
 | `3` | Group limit reached. |
 
 ## MCP

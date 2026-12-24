@@ -85,18 +85,18 @@ $ kersh ps "$id" --json | jq -r .reason
 stopped
 ```
 
-Exit zero and `ended` can leave a process running. `stop` reports its process group on stderr and in `reason`. Headless `PROGRESS` keeps the last event instead. A reported group number belongs to this session; kersh checks its boot identity first. Replace `N` with that number to inspect what remains:
+Exit zero and `ended` can leave a process running. `stop` reports its process group on stderr and in `reason`. Headless `PROGRESS` keeps the last event instead. kersh checks that the group exists and the machine has not rebooted; another program can reuse the number. Replace `N` with that number to inspect what remains:
 
 ```sh
 ps -axo pgid,pid,user,command | awk '$1 == N'
 ```
 
-Use the reported `kill -- -N` command. If the process ignores it:
+Compare each listed command and user with the session. If they all match, use the reported `kill -- -N` command; otherwise, leave the group alone. If the process ignores it:
 
 ```sh
 kill -KILL -- -N
 ```
 
-Without verified ownership, kersh reports uncertainty without a group number; identify the process before terminating it. For a session ended by `stop`, repeat the `reason` check until it says `stopped`.
+If kersh reports uncertainty without a group number, identify the process before terminating it. For a session ended by `stop`, repeat the `reason` check until it says `stopped`.
 
 Use `kersh resume "$id"` to continue a stopped interactive session. Headless continuation needs a new prompt file; follow [Recover a session](how-to-recover-a-session.md).

@@ -112,11 +112,19 @@ fn steps(text: &str) -> Vec<Step> {
                 path: path.to_owned(),
                 text: body.join("\n") + "\n",
             });
-        } else if info.split([' ', ',']).next() == Some("console") {
+        } else if language(info).eq_ignore_ascii_case("console") {
             steps.extend(runs(&body));
         }
     }
     steps
+}
+
+/// The first word of an info string, in every spelling that Markdown
+/// renders as that language: "console", " console", "console,x".
+fn language(info: &str) -> &str {
+    info.split(|c: char| !c.is_alphanumeric())
+        .find(|word| !word.is_empty())
+        .unwrap_or_default()
 }
 
 /// The lines a `console` block runs, each with its expected result.
@@ -365,6 +373,15 @@ fn a_page_starts_a_session_and_reads_it_by_its_id() {
 fn a_wrong_output_fails_the_page() {
     let difference = try_page("```console\n$ echo one\ntwo\n```\n").unwrap_err();
     assert!(difference.contains("$ echo one"), "{difference}");
+}
+
+#[test]
+fn each_spelling_of_console_runs() {
+    for info in ["console", " console", "\tconsole", "Console", "console,x"] {
+        let found = steps(&format!("```{info}\n$ false\n```\n"));
+        assert_eq!(found.len(), 1, "{info:?}");
+    }
+    assert!(steps("```text\n$ false\n```\n").is_empty());
 }
 
 #[test]
