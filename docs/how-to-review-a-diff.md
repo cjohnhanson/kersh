@@ -7,7 +7,7 @@ type: how-to
 
 Collect a reviewer's findings about a diff.
 
-Use a Git repository, kersh and signed-in Claude Code. Rename `diff.txt`, `task.txt` or `reviewer` if they already hold work. Preserve an existing reviewer's instructions.
+Use a Git repository, kersh, jq and signed-in Claude Code. Rename `diff.txt`, `task.txt` or `reviewer` if they already hold work. Preserve an existing reviewer's instructions.
 
 Choose the comparison:
 
@@ -96,7 +96,9 @@ Without guards, run:
 
 ```console
 $ kersh run reviewer --context-file diff.txt "Review this diff."
-[..]
+example.txt: The replacement changes "old" to "new"; the diff shows no surrounding context.
+No defect can be established from this substitution alone without its requirements.
+Check the intended wording before accepting the change. This review did not change any files.
 ```
 
 For the `strict` profile, put the instruction and diff in a prompt file. This route has no context markers.
@@ -110,6 +112,15 @@ $ id=$(kersh start reviewer --profile strict --prompt-file task.txt)
 $ kersh events "$id" --text --follow
 ...
 result: success
+```
+
+`--text` shows progress only: summaries flatten line breaks and truncate answers after 200 characters. Print rig's complete findings from the result event:
+
+```console
+$ kersh events "$id" | jq -r 'select(.kind=="result").raw.text'
+example.txt: The replacement changes "old" to "new"; the diff shows no surrounding context.
+No defect can be established from this substitution alone without its requirements.
+Check the intended wording before accepting the change. This review did not change any files.
 ```
 
 Check the answer's file references against your diff; execution success does not establish review quality.

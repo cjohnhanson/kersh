@@ -64,7 +64,7 @@ kersh docs
 
 ## Contributing
 
-Build instructions and test commands are in [AGENTS.md](https://github.com/cjohnhanson/kersh/blob/main/AGENTS.md). The suites require gaff and missouri on `PATH`.
+Build instructions and test commands are in [AGENTS.md](https://github.com/cjohnhanson/kersh/blob/main/AGENTS.md). The suites require gaff, missouri and jq on `PATH`.
 
 ```sh
 cargo install --locked --git https://github.com/cjohnhanson/missouri

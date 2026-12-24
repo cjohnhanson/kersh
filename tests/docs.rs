@@ -87,11 +87,17 @@ fn filename(info: &str) -> Option<&str> {
 }
 
 /// The steps of a page, in order. A fence ends at a line that starts with
-/// its own backticks. A `> ` line continues the command above it.
+/// its own backticks. A `> ` line continues the command above it. A fence
+/// in another form is refused, so no example is skipped without a word.
 fn steps(text: &str) -> Vec<Step> {
     let mut steps = Vec::new();
     let mut lines = text.lines();
     while let Some(line) = lines.next() {
+        let start = line.trim_start();
+        assert!(
+            !start.starts_with("~~~") && (start == line || !start.starts_with("```")),
+            "a fence starts at the line's first column, with backticks: {line}"
+        );
         let info = line.trim_start_matches('`');
         let ticks = &line[..line.len() - info.len()];
         if ticks.len() < 3 {
@@ -170,11 +176,13 @@ fn environment(page: &Path) -> support::Env {
     };
     link(Path::new(env!("CARGO_BIN_EXE_kersh")), "kersh");
     let path = std::env::var_os("PATH").unwrap_or_default();
-    if let Some(gaff) = std::env::split_paths(&path)
-        .map(|dir| dir.join("gaff"))
-        .find(|gaff| gaff.is_file())
-    {
-        link(&gaff, "gaff");
+    for name in ["gaff", "jq"] {
+        if let Some(program) = std::env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .find(|program| program.is_file())
+        {
+            link(&program, name);
+        }
     }
     let programs = fixtures(page).join("bin");
     for program in std::fs::read_dir(programs).into_iter().flatten() {
@@ -357,6 +365,18 @@ fn a_page_starts_a_session_and_reads_it_by_its_id() {
 fn a_wrong_output_fails_the_page() {
     let difference = try_page("```console\n$ echo one\ntwo\n```\n").unwrap_err();
     assert!(difference.contains("$ echo one"), "{difference}");
+}
+
+#[test]
+#[should_panic(expected = "a fence starts at the line's first column")]
+fn a_tilde_fence_is_refused() {
+    steps("~~~console\n$ false\n~~~\n");
+}
+
+#[test]
+#[should_panic(expected = "a fence starts at the line's first column")]
+fn an_indented_fence_is_refused() {
+    steps("1. Run it:\n\n   ```console\n   $ false\n   ```\n");
 }
 
 #[test]

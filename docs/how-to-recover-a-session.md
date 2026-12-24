@@ -30,13 +30,22 @@ Check the conversation before giving instructions. `Ctrl-]` detaches.
 
 ## Restore the pane
 
-First set `restore: true` in `~/.config/kersh/config.yml`. Then [restart the host](how-to-refresh-the-environment.md#restart-the-host). If no host runs, start it in another terminal:
+Before restarting the host or running `restart --mux`, check the saved runtime's resume prompt:
+
+```console
+$ kersh ps "$id" --json | jq -r .runtime.settings.resume_prompt
+null
+```
+
+Restoration sends a `resume_prompt` immediately, so work starts before attachment; without one (`null`), the session waits at its prompt.
+
+Set `restore: true` in `~/.config/kersh/config.yml`. Then [restart the host](how-to-refresh-the-environment.md#restart-the-host). If no host runs, start it in another terminal:
 
 ```sh
 kersh host
 ```
 
-The restored session waits at its prompt. Attach without running `resume`:
+Attach without running `resume`:
 
 ```sh
 kersh attach "$id"
@@ -101,10 +110,13 @@ $ kersh events "$headless" --since "$since" --text --follow
 result: success, $0.41
 ```
 
-`--since` excludes earlier events. Print the continuation's answer:
+`--since` excludes earlier events. `--text` shows progress; its summaries truncate answers after 200 characters and flatten line breaks. Print the complete Claude Code continuation:
 
-```sh
-kersh events "$headless" --since "$since" | jq -r 'select(.kind=="text").summary'
+```console
+$ kersh events "$headless" --since "$since" | jq -r 'select(.kind=="result").raw.result'
+Resume from the saved findings and inspect the files left by the interrupted task.
+Check whether the interrupted command changed those files before running it again.
+Keep the original failure output with the findings so the next run can verify that the cause was corrected.
 ```
 
 ## Start a new session
@@ -140,7 +152,7 @@ rig requires its saved agent and headless mode; review its plan through events:
 
 ```sh
 replacement=$(kersh start AGENT --profile PROFILE --group GROUP --harness rig --mode headless --cwd DIRECTORY --prompt-file recover-plan.txt)
-kersh events "$replacement" --text --follow
+kersh events "$replacement" --follow | jq -r 'select(.kind=="result").raw.text'
 ```
 
 rig cannot resume or receive `send`. Start another headless session with those settings and a new prompt containing the task, findings and approved plan.

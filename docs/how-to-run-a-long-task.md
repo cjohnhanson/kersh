@@ -56,17 +56,27 @@ $ kersh events "$headless" --text --follow
 result: success, $0.41
 ```
 
-The final line can be exactly `result: success, $0.41`, including the comma and cost. Print the answer alone from the text events:
+The final line can be exactly `result: success, $0.41`, including the comma and cost. `--text` shows progress; its summaries flatten line breaks and truncate answers after 200 characters. Print the complete Claude Code answer:
 
-```sh
-kersh events "$headless" | jq -r 'select(.kind=="text").summary'
+```console
+$ kersh events "$headless" | jq -r 'select(.kind=="result").raw.result'
+The test command completed without failures, so there is no failing assertion to diagnose.
+The current results do not explain the earlier failure; compare its command and environment with this run.
+No files were changed. Keep the earlier failure output so its cause can be investigated.
 ```
 
 An ended headless session has no screen, but its events remain readable.
 
 ## Stop
 
-For a headless task, set `id=$headless` first:
+The headless task above ended normally and needs no `stop`; even calling `stop` leaves its reason unchanged:
+
+```console
+$ kersh ps "$headless" --json | jq -r .reason
+exit status 0
+```
+
+Stop the interactive session. For a headless task that is still running, set `id=$headless` first:
 
 ```console
 $ kersh stop "$id"
@@ -87,6 +97,6 @@ Use the reported `kill -- -N` command. If the process ignores it:
 kill -KILL -- -N
 ```
 
-Without verified ownership, kersh reports uncertainty without a group number; identify the process before terminating it. Repeat the `reason` check until it says `stopped`.
+Without verified ownership, kersh reports uncertainty without a group number; identify the process before terminating it. For a session ended by `stop`, repeat the `reason` check until it says `stopped`.
 
 Use `kersh resume "$id"` to continue a stopped interactive session. Headless continuation needs a new prompt file; follow [Recover a session](how-to-recover-a-session.md).

@@ -7,7 +7,7 @@ type: how-to
 
 Update kersh, its host and its session server, then return to your conversations.
 
-You need the source checkout at your selected revision, Rust 1.88 or newer and the account running your sessions. If the host is newer than the CLI, update the CLI rather than replacing the host with an older build. Save unfinished inputs before replacing the session server; restoration cannot finish interrupted tools.
+You need the source checkout at your selected revision, Rust 1.88 or newer, jq and the account running your sessions. If the host is newer than the CLI, update the CLI rather than replacing the host with an older build. Save unfinished inputs before replacing the session server; restoration cannot finish interrupted tools.
 
 ## Record the current state
 
@@ -23,6 +23,8 @@ ok             host     session server: pid [..], kersh 0.9.0, rmux wire 8
 ```
 
 Record session IDs and both host lines, including their PIDs. `doctor` can exit `1` for missing gaff hooks even when versions agree; those hooks are not prerequisites for this upgrade.
+
+Before restarting the host or running `restart --mux`, check each session with `kersh ps ID --json | jq -r .runtime.settings.resume_prompt`: restoration sends a saved prompt immediately, so work starts before attachment; without one, the session waits at its prompt.
 
 ## Install and restart
 

@@ -97,25 +97,36 @@ A headless start requires `--prompt-file` for harness stdin and has no controlli
 
 Keys alone need no stdin: `--key Down --key Enter` selects a menu item. Other names include `Escape`, `Up`, `Tab`, `BSpace`, `C-c` and `y`. Unknown keys exit `2` before typing. Sends run serially and remove end-of-paste sequences.
 
-`events` emits JSON lines; these headless Claude Code events omit `raw`:
+`events` emits JSON lines. In these headless Claude Code examples, only the result shows `raw`:
 
 ```json
 {"seq":4,"ts":"...","kind":"tool","summary":"tool Bash: cargo test","tool":"Bash","input":"cargo test"}
 {"seq":6,"ts":"...","kind":"text","summary":"All tests pass."}
-{"seq":8,"ts":"...","kind":"result","summary":"result: success, $0.41","status":"success","is_error":false,"cost_usd":0.41}
+{"seq":8,"ts":"...","kind":"result","summary":"result: success, $0.41","status":"success","is_error":false,"cost_usd":0.41,"raw":{"type":"result","subtype":"success","is_error":false,"result":"All tests pass.","session_id":"...","uuid":"e8","total_cost_usd":0.41,"num_turns":2}}
 ```
 
-The answer is in text-event summaries. Print it alone with jq:
+Summaries flatten line breaks and truncate answers after 200 characters. Use `events --text` for progress only. Read the complete answer from `raw`, using the field for the session's harness:
+
+| Harness | Event `kind` | Answer field |
+| --- | --- | --- |
+| Claude Code | `result` | `.raw.result` |
+| rig | `result` | `.raw.text` |
+| Codex | `text` | `.raw.item.text` (each message) |
+| agy | `result` | `.raw.result.response` |
+
+For Claude Code:
 
 ```sh
-kersh events "$id" | jq -r 'select(.kind=="text").summary'
+kersh events "$id" | jq -r 'select(.kind=="result").raw.result'
 ```
 
 Success means the last event has `kind: "result"` and `is_error: false`. `--since N` returns events after sequence `N`, default `0`; use the last sequence before a resume to exclude old events. `--text` prints summaries; `--follow` ends when the session stops running. An ended headless session has no screen; `screen --follow` follows an existing pane.
 
-`stop` waits up to ten seconds each for the wrapper and process group. Surviving processes appear on stderr and in `reason`; group numbers require verified boot identity. Headless `PROGRESS` keeps its latest event. Check `kersh ps ID --json | jq -r .reason` in either mode: `stopped` means the group disappeared or the machine rebooted. `KERSH_SESSION` supplies the ID for self-stop.
+`stop` waits up to ten seconds each for the wrapper and process group. Surviving processes appear on stderr and in `reason`; group numbers require verified boot identity. Headless `PROGRESS` keeps its latest event. For a session ended by `stop`, check `kersh ps ID --json | jq -r .reason`: `stopped` means the group disappeared or the machine rebooted. A headless task that exits successfully needs no stop; its `reason` remains `exit status 0`. `KERSH_SESSION` supplies the ID for self-stop.
 
 `resume` continues held or ended conversations, except rig; headless resumes require `--prompt-file PATH|-`. Return in a held pane runs its displayed command, which can repeat the first prompt. Automatic restoration covers missing running/lost panes, resuming saved interactive conversations and holding other cases. Concurrent conversation ownership prevents restoration.
+
+Before restarting the host or running `restart --mux`, check `kersh ps ID --json | jq -r .runtime.settings.resume_prompt`. Restoration sends a saved `resume_prompt` immediately, so work starts before attachment; without one, the session waits at its prompt.
 
 ## Runtimes
 
@@ -211,7 +222,7 @@ A masked systemd unit needs `systemctl --user unmask kersh-host.service`. Both s
 
 ## Output
 
-Results use stdout; errors use stderr. `--json` emits JSON-lines objects matching `Client` methods; each has a command. `run` defaults to `--output text`: the final answer. `check --json` ends with `kind`, `agents`, `problems`, `ok`, `roots`; roots run nearest outward.
+Results use stdout; errors use stderr. `--json` emits JSON-lines objects matching `Client` methods; each has a command. `run` defaults to `--output text`: the complete final answer. `check --json` ends with `kind`, `agents`, `problems`, `ok`, `roots`; roots run nearest outward.
 
 `run --output jsonl` emits `init`, `turn`, `text`, `tool`, `tool_result`, then `result` with answer text or an error. Tool-result status is `success`, `error` or `refused`; preflight refusal emits only `result`.
 
