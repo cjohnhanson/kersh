@@ -91,6 +91,26 @@ A headless start requires `--prompt-file` for harness stdin and has no controlli
 {"id":"b53e98684ba6","name":"test-failures","harness":"claude-code","mode":"interactive","state":"held","group":null,"labels":{},"environment":{"cwd":"/path/to/project"},"conversation":{"id":"..."},"created_at":"...","ended_at":null,"exit_status":3,"reason":"exit status 3"}
 ```
 
+### Rebuild a start command
+
+| Record field | Argument to `kersh start` |
+| --- | --- |
+| `.agent.name` | Positional `AGENT`; omit when `null`. |
+| `.harness` | `--harness HARNESS` |
+| `.mode` | `--mode MODE` |
+| `.runtime.name` | `--runtime NAME`; omit when `null`. |
+| `.runtime.settings.model` | `--model MODEL`; omit when `null`. |
+| `.runtime.settings.profile` | `--profile PROFILE`; omit when `null`. |
+| `.runtime.settings.env` | `--env KEY=VALUE`, once per entry. |
+| `.runtime.settings.tempdir` | `--tempdir` when `true`; omit when `false`. |
+| `.group` | `--group GROUP`; omit when `null`. |
+| `.environment.cwd` | `--cwd DIRECTORY` |
+| `.name` | `--name NAME`; omit when `null`. |
+| `.labels` | `--label KEY=VALUE`, once per entry. |
+| `.agent_flags` | Harness flags after `--`, in order. |
+| `.system_prompt` | Path to composed instructions, including text from `--instructions-file` and `--skill`. Recover those additions from this file; do not append the whole composed prompt to the same agent's instructions. |
+| `.first_prompt` | Path to the saved first prompt, or `null` without a prompt. Supply a new file with `--prompt-file FILE`; include the task, surviving findings and an instruction to inspect interrupted work before changing files. |
+
 `name` is `null` without `--name`. A held session has no end time: `ended_at` is `null`. `reason` explains a stop or failure, including any process a stopped session left running. `progress` holds the latest event summary for a headless session with events; it is absent for interactive sessions. The `PROGRESS` column shows `progress` when present, otherwise `reason`. REST and MCP return the same objects: `GET /v1/sessions/{id}` returns this record, and `kersh_ps` embeds it as JSON-lines text in `result.content[0].text`.
 
 `attach` needs a terminal; `Ctrl-]` detaches. `send` types text, Enter and repeated `--key` values into running interactive sessions. `--prompt-file PATH|-` supplies text, defaulting to stdin; `--no-enter` suppresses Enter.

@@ -121,58 +121,39 @@ Keep the original failure output with the findings so the next run can verify th
 
 ## Start a new session
 
-First read the old settings:
+A new session takes nothing from the old one. A forgotten profile, group or harness flag removes that limit without a message.
 
-```sh
-kersh ps "$id" --json | jq '{agent: .agent.name, group, harness, mode, cwd: .environment.cwd, settings: .runtime.settings}'
+Read the old first prompt at the path in `.first_prompt`:
+
+```console
+$ kersh ps "$id" --json | jq -r .first_prompt
+[..]/prompt-1.md
 ```
 
-Copy its agent, profile, group, harness and mode into `start`; nothing transfers automatically. Omitting the profile or group loses its guard or limit. Replace capitals with saved values; omit `AGENT`, `--profile` or `--group` only when its value is null. Use the saved working directory.
+If it is `null`, state the task yourself. Write a new prompt file with the task, surviving findings and an instruction to inspect what the interrupted work left before changing files.
 
-The first prompt is in `<state directory>/sessions/ID/prompt-1.md`; see [Storage](kersh.md#storage). Read it and put its task and surviving findings after this instruction in `recover-plan.txt`:
+Repeat the command that started the old session, with the same directory, options and flags. Supply the new file with `--prompt-file`. If you no longer have the command, [rebuild it from the record](kersh.md#rebuild-a-start-command).
 
-```text {filename="recover-plan.txt"}
-Read the task and findings below. Explain your understanding and propose a plan. Make no changes. Wait for my instruction to continue.
-```
+Set `replacement` to the new ID. [Attach](#attach) or [read events](how-to-run-a-long-task.md#headless-work).
 
-Start with the saved mode:
+Compare the settings. This example shows an omitted environment setting; no output means the selected settings match:
 
-```sh
-replacement=$(kersh start AGENT --profile PROFILE --group GROUP --harness HARNESS --mode MODE --cwd DIRECTORY --prompt-file recover-plan.txt)
-```
-
-If the saved mode is interactive, attach and judge the plan:
-
-```sh
-kersh attach "$replacement"
-```
-
-Press `Ctrl-]` to detach, then continue:
-
-```sh
-printf '%s\n' 'Continue with the plan.' | kersh send "$replacement"
-```
-
-If the saved mode is headless, wait for completion and read the plan from the [answer field for your harness](kersh.md#sessions):
-
-```sh
-kersh events "$replacement" --follow
-```
-
-After approving the plan, write `continue.txt`. For rig, append the task, findings and approved plan.
-
-```text {filename="continue.txt"}
-Continue with the approved plan.
-```
-
-For Claude Code, Codex or agy, continue with:
-
-```sh
-kersh resume "$replacement" --prompt-file continue.txt
-```
-
-rig cannot resume or receive `send`. Start another headless session with the saved settings:
-
-```sh
-replacement=$(kersh start AGENT --profile PROFILE --group GROUP --harness rig --mode headless --cwd DIRECTORY --prompt-file continue.txt)
+```console
+$ kersh ps "$id" "$replacement" --json | jq -s '
+>   map({agent: .agent.name, harness, mode, runtime: .runtime.name,
+>        model: .runtime.settings.model, profile: .runtime.settings.profile,
+>        env: .runtime.settings.env, tempdir: .runtime.settings.tempdir,
+>        group, cwd: .environment.cwd, name, labels, agent_flags})
+>   | if length != 2 then error("Expected two session records") else . end
+>   | .[0] as $old | .[1] as $new
+>   | $old | to_entries[]
+>   | select(.value != $new[.key])
+>   | {field: .key, old: .value, new: $new[.key]}'
+{
+  "field": "env",
+  "old": {
+    "TASK_MODE": "review"
+  },
+  "new": {}
+}
 ```

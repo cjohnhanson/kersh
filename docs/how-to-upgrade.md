@@ -24,7 +24,7 @@ ok             host     session server: pid [..], kersh 0.9.0, rmux wire 8
 
 Record session IDs and both host lines, including their PIDs. `doctor` can exit `1` for missing gaff hooks even when versions agree; those hooks are not prerequisites for this upgrade.
 
-Before restarting the host or running `restart --mux`, check each session with `kersh ps ID --json | jq -r .runtime.settings.resume_prompt`: restoration sends a saved prompt immediately, so work starts before attachment; without one, the session waits at its prompt.
+Before restarting the host or running `restart --mux`, check each session with `kersh ps ID --json | jq -r .runtime.settings.resume_prompt`. Restoration sends a saved prompt immediately, so work starts before attachment; without one, the session waits at its prompt.
 
 ## Install and restart
 

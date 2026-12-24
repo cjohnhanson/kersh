@@ -19,7 +19,7 @@ Continue from the last result.
 
 ```console
 $ printf exit3 > held-task.txt
-$ id=$(kersh start --harness claude-code --prompt-file held-task.txt)
+$ id=$(kersh start --harness claude-code --env TASK_MODE=review --prompt-file held-task.txt)
 $ kersh ps "$id"
 ID            STATE    HARNESS      MODE         GROUP       NAME          DIR  PROGRESS
 [..]  held  claude-code  interactive  -           -             [..]  exit status 3
@@ -27,4 +27,5 @@ $ headless=$(kersh start --harness claude-code --mode headless --prompt-file tas
 $ kersh events "$headless" --text --follow
 ...
 result: success[..]
+$ replacement=$(kersh start --harness claude-code --prompt-file task.txt)
 ```
