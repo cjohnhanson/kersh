@@ -48,7 +48,7 @@ Pass the call directly to gaff with the profile selected:
 ```console
 $ GAFF_HOST=generic GAFF_PROFILE=strict GAFF_SESSION_ID=guard-check gaff hook < shell-call.json
 ? 2
-gaff: refused by the guard `no-push`.
+gaff: refused by the guard `no-push`[..]
 
 Git push is disabled in this profile.
 ...
