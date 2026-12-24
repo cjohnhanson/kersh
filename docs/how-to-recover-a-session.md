@@ -1,0 +1,146 @@
+<!-- metadata
+title: "Recover a session"
+description: "Find the interruption and continue a saved conversation."
+type: how-to
+-->
+# Recover a session
+
+Use the original account and state directory, with kersh, the harness and jq installed. Inspect files that interrupted tools may have changed. Find the session with `kersh ps`; names can repeat, so check its directory and ID.
+
+```sh
+id=SESSION_ID
+```
+
+| State or harness | Response |
+| --- | --- |
+| `running`, interactive pane visible | [Attach](#attach). |
+| `running` or `lost`, interactive pane missing | [Restore the pane](#restore-the-pane). |
+| `held` or `ended`, interactive | [Resume the conversation](#resume-the-conversation). |
+| Held pane offering Return | [Resume the conversation](#resume-the-conversation). |
+| Headless, except rig | [Continue headless work](#continue-headless-work). |
+| rig, or missing conversation | [Start a new session](#start-a-new-session). |
+
+## Attach
+
+```sh
+kersh attach "$id"
+```
+
+Check the conversation before giving instructions. `Ctrl-]` detaches.
+
+## Restore the pane
+
+First set `restore: true` in `~/.config/kersh/config.yml`. Then [restart the host](how-to-refresh-the-environment.md#restart-the-host). If no host runs, start it in another terminal:
+
+```sh
+kersh host
+```
+
+The restored session waits at its prompt. Attach without running `resume`:
+
+```sh
+kersh attach "$id"
+```
+
+## Resume the conversation
+
+Read the failure:
+
+```console
+$ kersh ps "$id"
+ID            STATE    HARNESS      MODE         GROUP       NAME          DIR  PROGRESS
+[..]  held  claude-code  interactive  -           -             [..]  exit status 3
+$ kersh screen "$id"
+...
+[kersh] held: exit status 3. [..]
+...
+```
+
+Correct the cause, then resume and attach. A resumed session keeps its original environment and settings. A login-environment or preset correction needs a [new session](#start-a-new-session). Stop any other process holding the conversation first. Use `resume` rather than Return, which can repeat the first prompt.
+
+```console
+$ kersh resume "$id"
+[..]
+```
+
+```sh
+kersh attach "$id"
+```
+
+## Continue headless work
+
+Set `headless` to its ID. If running, follow events until it ends:
+
+```sh
+headless=SESSION_ID
+```
+
+```console
+$ kersh events "$headless" --text --follow
+...
+result: success, $0.41
+```
+
+Correct any failure. Save the last sequence number:
+
+```console
+$ since=$(kersh events "$headless" | jq -s 'map(.seq) | max // 0')
+```
+
+Write the continuation in a new `continue.txt`; keep the original `task.txt`:
+
+```text {filename="continue.txt"}
+Continue from the last result.
+```
+
+```console
+$ kersh resume "$headless" --prompt-file continue.txt
+[..]
+$ kersh events "$headless" --since "$since" --text --follow
+...
+result: success, $0.41
+```
+
+`--since` excludes earlier events. Print the continuation's answer:
+
+```sh
+kersh events "$headless" --since "$since" | jq -r 'select(.kind=="text").summary'
+```
+
+## Start a new session
+
+First read the old settings:
+
+```sh
+kersh ps "$id" --json | jq '{agent: .agent.name, group, harness, mode, cwd: .environment.cwd, settings: .runtime.settings}'
+```
+
+Copy its agent, profile, group, harness and mode into `start`; nothing transfers automatically. Omitting the profile or group loses its guard or limit. Replace capitals with saved values; omit `AGENT`, `--profile` or `--group` only when its value is null. Use the saved working directory.
+
+The first prompt is in `<state directory>/sessions/ID/prompt-1.md`; see [Storage](kersh.md#storage). Read it and put its task and surviving findings after this instruction in `recover-plan.txt`:
+
+```text {filename="recover-plan.txt"}
+Read the task and findings below. Explain your understanding and propose a plan. Make no changes. Wait for my instruction to continue.
+```
+
+For a conversational harness, start interactive to judge its plan, even if the old mode was headless:
+
+```sh
+replacement=$(kersh start AGENT --profile PROFILE --group GROUP --harness HARNESS --mode interactive --cwd DIRECTORY --prompt-file recover-plan.txt)
+kersh attach "$replacement"
+```
+
+After reviewing the plan, detach and continue:
+
+```sh
+printf '%s\n' 'Continue with the plan.' | kersh send "$replacement"
+```
+
+rig requires its saved agent and headless mode; review its plan through events:
+
+```sh
+replacement=$(kersh start AGENT --profile PROFILE --group GROUP --harness rig --mode headless --cwd DIRECTORY --prompt-file recover-plan.txt)
+kersh events "$replacement" --text --follow
+```
+
+rig cannot resume or receive `send`. Start another headless session with those settings and a new prompt containing the task, findings and approved plan.
