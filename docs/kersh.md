@@ -107,8 +107,10 @@ A headless start requires `--prompt-file` for harness stdin and has no controlli
 | `.environment.cwd` | `--cwd DIRECTORY` |
 | `.name` | `--name NAME`; omit when `null`. |
 | `.labels` | `--label KEY=VALUE`, once per entry. |
-| `.agent_flags` | Harness flags after `--`, in order. |
-| `.system_prompt` | Path to composed instructions, including text from `--instructions-file` and `--skill`. Recover those additions from this file; do not append the whole composed prompt to the same agent's instructions. |
+| `.agent_flags` | Skip the runtime's leading flags; pass the rest after `--`, in order. |
+| `.agent.overrides.instructions_file` | With an agent: `--instructions-file FILE`; omit when absent. |
+| `.agent.overrides.skill` | With an agent: `--skill SKILL`; omit when absent. |
+| `.system_prompt` | Without an agent: `--instructions-file FILE`, using this path; omit when `null`. |
 | `.first_prompt` | Path to the saved first prompt, or `null` without a prompt. Supply a new file with `--prompt-file FILE`; include the task, surviving findings and an instruction to inspect interrupted work before changing files. |
 
 `name` is `null` without `--name`. A held session has no end time: `ended_at` is `null`. `reason` explains a stop or failure, including any process a stopped session left running. `progress` holds the latest event summary for a headless session with events; it is absent for interactive sessions. The `PROGRESS` column shows `progress` when present, otherwise `reason`. REST and MCP return the same objects: `GET /v1/sessions/{id}` returns this record, and `kersh_ps` embeds it as JSON-lines text in `result.content[0].text`.
